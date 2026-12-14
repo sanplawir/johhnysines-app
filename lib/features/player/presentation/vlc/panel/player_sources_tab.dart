@@ -23,6 +23,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../../../../core/domain/entity/multimedia_item.dart';
+import '../../../../../core/utils/stream_quality_sorter.dart';
 import '../../../../../l10n/generated/app_localizations.dart';
 import '../../widgets/hotstar_player_style.dart';
 import '../../../domain/source_row_status.dart';
@@ -110,6 +111,10 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
   /// What the list is actually narrowed by is [_activeFilter], never this.
   String? _filter;
 
+  /// OnStream-style clean view shows 1 best option per resolution tier by
+  /// default; tapping the "All" chip toggles all mirrors and optional add-ons.
+  bool _showAllSources = false;
+
   /// The tiers present in [PlayerSourcesTab.sources], in [_kTierOrder].
   ///
   /// Derived from the live list rather than cached, because a failover or a
@@ -143,6 +148,13 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
     return _tiers.contains(filter) ? filter : null;
   }
 
+  List<int> get _deduplicated => deduplicateIndicesByResolution(
+    widget.sources,
+    currentIndex: widget.currentIndex,
+    isFailed: (i) => widget.failed.contains(i),
+    isHealthy: (i) => widget.probes[i] == ProbeOutcome.healthy,
+  );
+
   /// Indices into [PlayerSourcesTab.sources] of the rows the filter lets
   /// through, in the list's own order.
   ///
@@ -152,6 +164,9 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
   /// of them is five chances to get one wrong.
   List<int> get _visible {
     final filter = _activeFilter;
+    if (filter == null && !_showAllSources) {
+      return _deduplicated;
+    }
     return <int>[
       for (var i = 0; i < widget.sources.length; i++)
         if (filter == null ||
@@ -163,6 +178,11 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
   void _toggle(String tier) =>
       setState(() => _filter = _filter == tier ? null : tier);
 
+  void _toggleAll() => setState(() {
+    _showAllSources = !_showAllSources;
+    if (_showAllSources) _filter = null;
+  });
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context)!;
@@ -171,9 +191,8 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
     }
 
     final tiers = _tiers;
-    // One tier is not a choice, and a strip with a single pill in it reads as
-    // a filter already applied.
-    final showStrip = tiers.length > 1;
+    final hasExtraMirrors = widget.sources.length > _deduplicated.length;
+    final showStrip = tiers.length > 1 || hasExtraMirrors;
     final filter = _activeFilter;
 
     return Column(
@@ -181,13 +200,21 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
       mainAxisSize: MainAxisSize.min,
       children: <Widget>[
         if (showStrip)
-          _QualityStrip(tiers: tiers, selected: filter, onTap: _toggle),
+          _QualityStrip(
+            tiers: tiers,
+            selected: filter,
+            onTap: _toggle,
+            showAllChip: hasExtraMirrors,
+            allSelected: _showAllSources && filter == null,
+            totalCount: widget.sources.length,
+            onToggleAll: _toggleAll,
+          ),
         Expanded(
           // A new filter is a new list: [PanelAnchoredList] decides its anchor
           // once, at open, so without a fresh element the narrowed list would
           // scroll to whatever position the old anchor happened to be at.
           child: KeyedSubtree(
-            key: ValueKey<String?>(filter),
+            key: ValueKey<String>('${filter ?? ''}|$_showAllSources'),
             child: _list(l10n),
           ),
         ),
@@ -311,6 +338,10 @@ class _QualityStrip extends StatelessWidget {
     required this.tiers,
     required this.selected,
     required this.onTap,
+    this.showAllChip = false,
+    this.allSelected = false,
+    this.totalCount = 0,
+    this.onToggleAll,
   });
 
   final List<String> tiers;
@@ -319,6 +350,10 @@ class _QualityStrip extends StatelessWidget {
   final String? selected;
 
   final ValueChanged<String> onTap;
+  final bool showAllChip;
+  final bool allSelected;
+  final int totalCount;
+  final VoidCallback? onToggleAll;
 
   @override
   Widget build(BuildContext context) {
@@ -334,6 +369,12 @@ class _QualityStrip extends StatelessWidget {
               label: tier,
               selected: tier == selected,
               onTap: () => onTap(tier),
+            ),
+          if (showAllChip && onToggleAll != null)
+            _QualityChip(
+              label: totalCount > 0 ? 'All ($totalCount)' : 'All',
+              selected: allSelected,
+              onTap: onToggleAll!,
             ),
         ],
       ),

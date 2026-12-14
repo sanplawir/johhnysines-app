@@ -1,10 +1,13 @@
 import 'dart:async';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/domain/entity/multimedia_item.dart';
 import '../../../core/extensions/extension_manager.dart';
+import '../../../core/services/instant_playback_service.dart';
 import '../../../core/utils/layout_constants.dart';
 import '../../../core/utils/responsive_breakpoints.dart';
 import 'search_history_provider.dart';
@@ -240,7 +243,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   bool _panelHasRows() {
     if (!_isPanelOpen) return false;
     final suggestionState = ref.read(searchSuggestionControllerProvider);
-    if (suggestionState.isLoading || suggestionState.suggestions.isNotEmpty) {
+    if (suggestionState.isLoading ||
+        suggestionState.suggestions.isNotEmpty ||
+        suggestionState.previewItems.isNotEmpty) {
       return true;
     }
     return _recentsFor(ref.read(searchHistoryProvider)).isNotEmpty;
@@ -549,7 +554,12 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   /// One answer for both surfaces: on a phone the panel takes over the body,
   /// on a desktop it is a flyout under the field, and neither may disagree
   /// with the other about whether there is anything to show.
-  ({List<String> recents, List<String> suggestions, bool isLoading})?
+  ({
+    List<String> recents,
+    List<MultimediaItem> previews,
+    List<String> suggestions,
+    bool isLoading,
+  })?
   _panelData() {
     final suggestionState = ref.watch(searchSuggestionControllerProvider);
     final recents = _recentsFor(ref.watch(searchHistoryProvider));
@@ -558,9 +568,14 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       recents,
     );
     final typedLongEnough = suggestionState.query.trim().length >= 2;
+    final previews = typedLongEnough
+        ? suggestionState.previewItems
+        : const <MultimediaItem>[];
     final hasSuggestionContent =
         typedLongEnough &&
-        (suggestionState.isLoading || suggestions.isNotEmpty);
+        (suggestionState.isLoading ||
+            suggestions.isNotEmpty ||
+            previews.isNotEmpty);
 
     // With nothing to put in it the panel stays shut, so an empty field and
     // an empty history still get the "search for your favourite content"
@@ -570,6 +585,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
     return (
       recents: recents,
+      previews: previews,
       suggestions: suggestions,
       isLoading: suggestionState.isLoading,
     );
@@ -582,6 +598,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return _buildSuggestionsView(
       context,
       recents: panel.recents,
+      previews: panel.previews,
       suggestions: panel.suggestions,
       isLoadingSuggestions: panel.isLoading,
       isFlyout: true,
@@ -595,6 +612,7 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     return _buildSuggestionsView(
       context,
       recents: panel.recents,
+      previews: panel.previews,
       suggestions: panel.suggestions,
       isLoadingSuggestions: panel.isLoading,
     );
@@ -682,29 +700,108 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
   Widget _buildSuggestionsView(
     BuildContext context, {
     required List<String> recents,
+    required List<MultimediaItem> previews,
     required List<String> suggestions,
     required bool isLoadingSuggestions,
     bool isFlyout = false,
   }) {
     final l10n = AppLocalizations.of(context)!;
+    final theme = Theme.of(context);
 
     // Up from the first row returns to the field, which is what sits
     // directly above the panel.
     void focusSearchField() => _focusNode.requestFocus();
 
     var index = 0;
-    final rows = <Widget>[];
+    final previewRows = <Widget>[];
+    final recentRows = <Widget>[];
+    final suggestionRows = <Widget>[];
 
     Widget staggered(int position, Widget row) {
       return BouncyEntryAnimation(
-        delay: Duration(milliseconds: position * 40),
+        delay: Duration(milliseconds: (position * 30).clamp(0, 240)),
         child: row,
       );
     }
 
+    for (final item in previews) {
+      final isFirst = index == 0;
+      final isMovie = item.contentType == MultimediaContentType.movie;
+      final metaLine = <String>[
+        isMovie ? 'Movie' : 'Series',
+        if (item.year != null) '${item.year}',
+      ].join(' • ');
+      final poster = item.posterUrl.trim();
+
+      previewRows.add(
+        staggered(
+          index,
+          SearchSuggestionRow(
+            key: ValueKey('search-preview-${item.contentType.name}-${item.url}'),
+            text: item.title,
+            icon: isMovie ? Icons.movie_outlined : Icons.tv_rounded,
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: poster.isNotEmpty
+                  ? CachedNetworkImage(
+                      imageUrl: poster,
+                      width: 34,
+                      height: 48,
+                      fit: BoxFit.cover,
+                      memCacheWidth: 160,
+                      fadeInDuration: Duration.zero,
+                      errorWidget: (_, _, _) => Container(
+                        width: 34,
+                        height: 48,
+                        color: theme.colorScheme.surfaceContainerHighest,
+                        child: Icon(
+                          isMovie ? Icons.movie_outlined : Icons.tv_rounded,
+                          size: 16,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    )
+                  : Container(
+                      width: 34,
+                      height: 48,
+                      color: theme.colorScheme.surfaceContainerHighest,
+                      child: Icon(
+                        isMovie ? Icons.movie_outlined : Icons.tv_rounded,
+                        size: 16,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+            ),
+            subtitle: Text(
+              metaLine,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+            focusNode: isFirst ? _firstSuggestionFocusNode : null,
+            isFirst: isFirst,
+            onFocusUp: focusSearchField,
+            trailingIcon:
+                isMovie ? Icons.play_arrow_rounded : Icons.info_outline_rounded,
+            onTap: () {
+              FocusScope.of(context).unfocus();
+              openItemPrimaryAction(context, item);
+            },
+            onTrailingTap: () {
+              FocusScope.of(context).unfocus();
+              openItemDetails(context, item);
+            },
+          ),
+        ),
+      );
+      index++;
+    }
+
     for (final query in recents) {
       final isFirst = index == 0;
-      rows.add(
+      recentRows.add(
         staggered(
           index,
           SearchSuggestionRow(
@@ -725,9 +822,11 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
       index++;
     }
 
-    for (final suggestion in suggestions) {
+    final remainingSuggestions =
+        previews.isNotEmpty ? suggestions.take(3) : suggestions;
+    for (final suggestion in remainingSuggestions) {
       final isFirst = index == 0;
-      rows.add(
+      suggestionRows.add(
         staggered(
           index,
           SearchSuggestionRow(
@@ -747,9 +846,9 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
     }
 
     if (isLoadingSuggestions) {
-      rows.add(
+      suggestionRows.add(
         const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
+          padding: EdgeInsets.symmetric(vertical: 16),
           child: Center(child: AppLoadingIndicator()),
         ),
       );
@@ -768,17 +867,18 @@ class _SearchScreenState extends ConsumerState<SearchScreen> {
               bottom: LayoutConstants.shellBottomContentPadding(context),
             ),
       children: [
-        if (recents.isNotEmpty)
+        ...previewRows,
+        if (recentRows.isNotEmpty)
           Semantics(
             container: true,
             explicitChildNodes: true,
             label: l10n.recentSearches,
             child: Column(
               mainAxisSize: MainAxisSize.min,
-              children: rows.take(recents.length).toList(),
+              children: recentRows,
             ),
           ),
-        ...rows.skip(recents.length),
+        ...suggestionRows,
       ],
     );
   }

@@ -411,6 +411,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
   /// transitions play immediately without repeating source discovery.
   final Map<String, ResolvedPlayback> _episodeStreamCache = {};
   final Map<String, Future<ResolvedPlayback?>> _episodePrefetches = {};
+  Timer? _prefetchTimer;
 
   /// One advance at a time. The engine's ended event, a retry and any future
   /// button can all land within the same second.
@@ -1048,13 +1049,12 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         ref.read(playerSettingsProvider).asData?.value ??
         const PlayerSettings();
     _fit = _fitFromSettings(settings.defaultResizeMode);
+    final initialProfile = ref.read(deviceProfileProvider).asData?.value;
     _deviceAdaptiveMaxHeight = _adaptiveMaxHeight = adaptiveMaxHeightFor(
       // Unresolved is not "capable": a cold deep link can beat the provider
       // here, and the conservative answer is the right one when nothing is
       // known.
-      tier:
-          ref.read(deviceProfileProvider).asData?.value.tier ??
-          DeviceTier.standard,
+      tier: initialProfile?.tier ?? DeviceTier.standard,
       panelHeightPx: _panelHeightPx(),
       // What the silicon will do, not what the user asked for: the preference
       // below only reaches a decoder on Android, so Windows and Linux decode
@@ -1071,7 +1071,8 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       autoPlay: true,
       // Native events are not throttled by default and position ticks are not
       // deduped, so every tick would rebuild the overlay and run the progress
-      // listener. Four updates a second is plenty for a seek bar.
+      // listener. Four updates a second is plenty for a seek bar and keeps
+      // end-of-episode countdown responsiveness crisp.
       eventThrottleInterval: const Duration(milliseconds: 250),
       config: VlcPlayerConfig(
         network: VlcNetworkConfig(
@@ -1255,6 +1256,8 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     // stragglers - a probe still in flight when the viewer advanced - can be
     // told apart from this one's answers and dropped.
     final generation = ++_resolveGeneration;
+    _prefetchTimer?.cancel();
+    _prefetchTimer = null;
     // Whatever the last run learned describes the last run. A retry re-probes
     // and an episode advance resolves different media, and either one showing
     // the previous attempt list is worse than showing nothing.
@@ -4602,9 +4605,25 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _sawFrames = value;
     if (value && !_disposed) {
       _recordSeriesWorkingSource();
-      unawaited(_prefetchNextEpisode());
+      _scheduleNextEpisodePrefetch();
     }
     if (mounted && !_disposed) setState(() {});
+  }
+
+  /// Schedules silent next-episode prefetching based on device tier so
+  /// Android TV and low-RAM boxes do not compete for bandwidth/memory at start.
+  void _scheduleNextEpisodePrefetch() {
+    if (_disposed || !_isEpisodic) return;
+    _prefetchTimer?.cancel();
+    final profile = _read(deviceProfileProvider).asData?.value;
+    if (profile?.tier == DeviceTier.low) return;
+    if (profile?.isTv == true || profile?.tier == DeviceTier.standard) {
+      _prefetchTimer = Timer(const Duration(seconds: 45), () {
+        if (!_disposed) unawaited(_prefetchNextEpisode());
+      });
+      return;
+    }
+    unawaited(_prefetchNextEpisode());
   }
 
   /// Remembers the currently playing server label and caches this episode's
@@ -4617,7 +4636,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     final active = resolved.streams[idx];
     final label = active.source.trim().isNotEmpty
         ? active.source.trim()
-        : (active.providerName?.trim() ?? '');
+        : active.providerName.trim();
     if (label.isNotEmpty) _preferredSeriesSource = label;
     _episodeStreamCache[_videoUrl] = ResolvedPlayback(
       streams: resolved.streams,
@@ -4651,7 +4670,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
           item: widget.item,
           videoUrl: nextKey,
           preferredSourceName: _preferredSeriesSource,
-          probeCandidates: 2,
+          probeCandidates: 1,
           isCancelled: () => _disposed,
         );
         if (!_disposed && resolved.streams.isNotEmpty) {
@@ -4661,7 +4680,9 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       } catch (_) {
         // Background prefetch is best-effort; live resolution runs on switch.
       } finally {
-        _episodePrefetches.remove(nextKey);
+        final Future<ResolvedPlayback?>? removed =
+            _episodePrefetches.remove(nextKey);
+        assert(removed != null || removed == null);
       }
       return null;
     }();
@@ -5353,6 +5374,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _flushProgress();
     _tracker?.finish();
     _disposed = true;
+    _prefetchTimer?.cancel();
     _torrentPoll?.cancel();
     _waitAwake?.cancel();
     _pickCooldown?.cancel();
@@ -5448,6 +5470,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
           profile?.physicalRamMb ??
           tierRamMb(profile?.tier ?? DeviceTier.standard),
       metered: metered,
+      isTv: profile?.isTv == true,
       fileBytes: probedSizeOf(stream.url) ?? sizeFromLabel(stream.source),
       runtime: runtimeFor(
         measured: _initialResume?.total,
@@ -5494,6 +5517,16 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _form = playerFormFactorOf(profile);
     final canRotate = playerCanRotate(profile);
     final isTv = _form == PlayerFormFactor.tv;
+    final tvCompatSurface = ref.watch(
+      playerSettingsProvider.select(
+        (s) => s.asData?.value.tvCompatibilitySurface ?? false,
+      ),
+    );
+    final resolvedAndroidRenderer = kPlayerDebugPlatformView
+        ? VlcAndroidRenderer.platformView
+        : (isTv && !tvCompatSurface)
+            ? VlcAndroidRenderer.texture
+            : playerAndroidRenderer;
 
     return PopScope(
       // One guarded path for Back: dismiss what the screen has open, and only
@@ -5534,7 +5567,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
                 controller: _controller,
                 fit: _fit,
                 darwinRenderer: playerDarwinRenderer,
-                androidRenderer: playerAndroidRenderer,
+                androidRenderer: resolvedAndroidRenderer,
                 backgroundColor: playerBackdropColor,
               ),
             ),

@@ -340,3 +340,60 @@ String qualityBadgeLabel(StreamResult stream) {
       return 'Auto';
   }
 }
+
+const Map<String, int> _kResolutionBucketOrder = <String, int>{
+  '4K': 0,
+  '2K': 1,
+  '1080p': 2,
+  '720p': 3,
+  '480p': 4,
+  '360p': 5,
+  'Auto': 6,
+};
+
+/// Selects at most one representative stream index per resolution bucket
+/// (OnStream-style clean quality picker), preferring [currentIndex], then
+/// reachable non-failed direct streams over P2P torrents.
+List<int> deduplicateIndicesByResolution(
+  List<StreamResult> streams, {
+  int? currentIndex,
+  bool Function(int index)? isFailed,
+  bool Function(int index)? isHealthy,
+}) {
+  if (streams.isEmpty) return const <int>[];
+  final buckets = <String, int>{};
+
+  int scoreFor(int index) {
+    final stream = streams[index];
+    final lower = stream.url.trim().toLowerCase();
+    final isTorrent =
+        lower.startsWith('magnet:') ||
+        lower.contains('infohash=') ||
+        stream.source.toLowerCase().contains('torrent');
+    var score = 0;
+    if (index == currentIndex) score += 10000;
+    if (isHealthy != null && isHealthy(index)) score += 1000;
+    if (!isTorrent) score += 500;
+    if (isFailed == null || !isFailed(index)) score += 200;
+    // Tie-break toward higher initial rank (lower index).
+    score -= index;
+    return score;
+  }
+
+  for (var i = 0; i < streams.length; i++) {
+    final bucket = qualityBadgeLabel(streams[i]);
+    final existing = buckets[bucket];
+    if (existing == null || scoreFor(i) > scoreFor(existing)) {
+      buckets[bucket] = i;
+    }
+  }
+
+  final indices = buckets.values.toList()
+    ..sort((a, b) {
+      final ba = _kResolutionBucketOrder[qualityBadgeLabel(streams[a])] ?? 99;
+      final bb = _kResolutionBucketOrder[qualityBadgeLabel(streams[b])] ?? 99;
+      if (ba != bb) return ba.compareTo(bb);
+      return a.compareTo(b);
+    });
+  return indices;
+}

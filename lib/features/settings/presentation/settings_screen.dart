@@ -14,6 +14,7 @@ import 'app_version_provider.dart';
 
 import 'package:skystream/l10n/generated/app_localizations.dart';
 
+import '../../../core/network/dio_client_provider.dart';
 import '../../../core/providers/locale_provider.dart';
 import '../../../core/router/app_router.dart';
 import '../../../core/services/app_update_service.dart';
@@ -296,6 +297,7 @@ class SettingsScreen extends ConsumerWidget {
             try {
               final info = await AppUpdateService.instance.checkForUpdate(
                 manual: true,
+                client: ref.read(dioClientProvider),
               );
               if (!context.mounted) return;
               if (info != null) {
@@ -304,7 +306,10 @@ class SettingsScreen extends ConsumerWidget {
                 notifications.showInfo('JohhnySines is up to date.');
               }
             } catch (e) {
-              notifications.showError('Could not check for updates: $e');
+              final message = e is UpdateCheckException
+                  ? e.message
+                  : 'Unable to reach update servers. Check your internet connection.';
+              notifications.showError(message);
             }
           },
         ),

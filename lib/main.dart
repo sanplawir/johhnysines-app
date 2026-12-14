@@ -18,6 +18,7 @@ import 'core/theme/theme_provider.dart';
 import 'core/router/app_router.dart';
 import 'core/theme/app_theme.dart';
 import 'core/storage/storage_service.dart';
+import 'core/network/dio_client_provider.dart';
 import 'core/network/doh_service.dart';
 
 import 'package:dynamic_color/dynamic_color.dart';
@@ -356,7 +357,9 @@ class _MyAppState extends ConsumerState<MyApp> {
   Future<void> _checkAppUpdate() async {
     await Future<void>.delayed(const Duration(seconds: 3));
     if (!mounted) return;
-    final info = await AppUpdateService.instance.checkForUpdate();
+    final info = await AppUpdateService.instance.checkForUpdate(
+      client: ref.read(dioClientProvider),
+    );
     if (info == null || !mounted) return;
     final router = ref.read(appRouterProvider);
     if (playerRouteIsOnTop(router)) return;
@@ -389,6 +392,12 @@ class _MyAppState extends ConsumerState<MyApp> {
   Future<void> _checkExtensionsUpdates() async {
     await Future<void>.delayed(_extensionsCheckDelay);
     if (!mounted) return;
+    // Never run background repository fetches / QuickJS precompiles while a
+    // video is actively playing; wait until playback closes.
+    while (mounted && playerRouteIsOnTop(ref.read(appRouterProvider))) {
+      await Future<void>.delayed(const Duration(seconds: 30));
+      if (!mounted) return;
+    }
 
     final reports = await Future.wait(<Future<ExtensionUpdateReport>>[
       _updating(
@@ -508,7 +517,23 @@ class _MyAppState extends ConsumerState<MyApp> {
     // frames may use w1280 backdrops on TV before snapping to original.
     ref.listen<AsyncValue<DeviceProfile>>(deviceProfileProvider, (prev, next) {
       final value = next.value;
-      if (value != null) TmdbConfig.setProfile(value);
+      if (value != null) {
+        TmdbConfig.setProfile(value);
+        final cache = PaintingBinding.instance.imageCache;
+        if (value.isLowEnd) {
+          cache
+            ..maximumSize = 80
+            ..maximumSizeBytes = 28 * 1024 * 1024;
+        } else if (value.isTv) {
+          cache
+            ..maximumSize = 120
+            ..maximumSizeBytes = 40 * 1024 * 1024;
+        } else if (value.isDesktopOS || value.tier == DeviceTier.high) {
+          cache
+            ..maximumSize = 250
+            ..maximumSizeBytes = 80 * 1024 * 1024;
+        }
+      }
     });
 
     return DynamicColorBuilder(

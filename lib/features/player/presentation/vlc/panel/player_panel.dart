@@ -326,7 +326,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
   /// the data does.
   late PlayerPanelTab _shown;
 
-  late Future<_PanelTracks> _tracks;
+  Future<_PanelTracks>? _tracks;
 
   /// The lists on screen, kept while a revision move reads them again: the
   /// answer replaces them only if it differs, in place.
@@ -334,6 +334,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
 
   /// Counts the background reads, so only the newest one lands.
   int _refreshes = 0;
+
+  /// Debounces rapid trackRevision changes and TV rail focus tab switches so
+  /// moving across rail items over active video never stalls libVLC or UI.
+  Timer? _refreshDebounce;
+  Timer? _tvTabDebounce;
 
   /// Set when the tab hands the engine a track the viewer brought: the first
   /// answer with a row the lists on screen lack re-anchors, as a reload does.
@@ -393,8 +398,16 @@ class _PlayerPanelState extends State<PlayerPanel> {
     _shown = _tab;
     _seenRevision = widget.controller.value.trackRevision;
     widget.controller.addListener(_onEngine);
-    _tracks = _loadTracks().then(_show)..ignore();
+    // Only query libVLC track/mediaInfo when Audio or Subtitles is shown;
+    // opening Sources, Quality, or Episodes must never stall the native player
+    // on synchronous track reads over live video.
+    if (_needsTracks(_shown)) {
+      _tracks = _loadTracks().then(_show)..ignore();
+    }
   }
+
+  static bool _needsTracks(PlayerPanelTab tab) =>
+      tab == PlayerPanelTab.audio || tab == PlayerPanelTab.subtitles;
 
   @override
   void didUpdateWidget(covariant PlayerPanel oldWidget) {
@@ -403,12 +416,18 @@ class _PlayerPanelState extends State<PlayerPanel> {
       oldWidget.controller.removeListener(_onEngine);
       widget.controller.addListener(_onEngine);
       _seenRevision = widget.controller.value.trackRevision;
-      _reloadTracks();
+      _tracks = null;
+      _shownTracks = null;
+      if (_needsTracks(_shown)) {
+        _reloadTracks();
+      }
     }
   }
 
   @override
   void dispose() {
+    _refreshDebounce?.cancel();
+    _tvTabDebounce?.cancel();
     widget.controller.removeListener(_onEngine);
     _searchRow.dispose();
     _styleRow.dispose();
@@ -425,17 +444,29 @@ class _PlayerPanelState extends State<PlayerPanel> {
     final revision = widget.controller.value.trackRevision;
     if (revision == _seenRevision || !mounted) return;
     _seenRevision = revision;
-    _refreshTracks();
+    if (_tracks == null && !_needsTracks(_shown)) return;
+    _refreshDebounce?.cancel();
+    _refreshDebounce = Timer(const Duration(milliseconds: 450), () {
+      if (mounted) _refreshTracks();
+    });
   }
 
   /// Read when the viewer asks for them, the only point at which the engine's
-  /// answer is reliable.
+  /// answer is reliable. Per-call timeout prevents an unresponsive libVLC
+  /// media lock on low-end TVs from hanging the panel indefinitely.
   Future<_PanelTracks> _loadTracks() async {
-    final audio = await widget.controller.getAudioTracks();
-    final subtitle = await widget.controller.getSubtitleTracks();
+    const kTrackTimeout = Duration(seconds: 3);
+    final audio = await widget.controller.getAudioTracks().timeout(
+      kTrackTimeout,
+      onTimeout: () => const <VlcTrackDescription>[],
+    );
+    final subtitle = await widget.controller.getSubtitleTracks().timeout(
+      kTrackTimeout,
+      onTimeout: () => const <VlcTrackDescription>[],
+    );
     VlcMediaInfo? info;
     try {
-      info = await widget.controller.getMediaInfo();
+      info = await widget.controller.getMediaInfo().timeout(kTrackTimeout);
     } catch (_) {
       // Detail only. A track list without codecs is still a track list.
       info = null;
@@ -557,6 +588,7 @@ class _PlayerPanelState extends State<PlayerPanel> {
   }
 
   void _select(PlayerPanelTab tab) {
+    _tvTabDebounce?.cancel();
     // Both, not just [_shown]: while live data has substituted a tab, pressing
     // the tab on screen is the viewer choosing it. Returning early would leave
     // [_tab] on the vanished tab, and the panel would switch itself back the
@@ -567,6 +599,17 @@ class _PlayerPanelState extends State<PlayerPanel> {
       _shown = tab;
       _switchedTab = true;
       _reloadedSinceSwitch = false;
+      if (_needsTracks(tab) && _tracks == null) {
+        _tracks = _loadTracks().then(_show)..ignore();
+      }
+    });
+  }
+
+  void _selectFromTvFocus(PlayerPanelTab tab) {
+    _tvTabDebounce?.cancel();
+    if (tab == _tab && tab == _shown) return;
+    _tvTabDebounce = Timer(const Duration(milliseconds: 140), () {
+      if (mounted) _select(tab);
     });
   }
 
@@ -776,12 +819,15 @@ class _PlayerPanelState extends State<PlayerPanel> {
                           icon: _tabIcon(tab),
                           selected: tab == shown,
                           focusNode: _tabFocusNodes[tab],
-                          onFocus: () => _select(tab),
+                          onFocus: () => _selectFromTvFocus(tab),
                           onActivate: () {
                             _select(tab);
                             _focusContent();
                           },
-                          onMoveRight: _focusContent,
+                          onMoveRight: () {
+                            _select(tab);
+                            _focusContent();
+                          },
                         ),
                       ),
                   ],
@@ -1075,10 +1121,11 @@ class _PlayerPanelState extends State<PlayerPanel> {
     required bool isAudio,
     required bool autofocus,
   }) {
+    final future = _tracks ??= _loadTracks().then(_show)..ignore();
     // The Future is a State field: a data rebuild reuses it rather than asking
     // the engine again.
     return FutureBuilder<_PanelTracks>(
-      future: _tracks,
+      future: future,
       builder: (context, snapshot) {
         if (snapshot.connectionState != ConnectionState.done) {
           return const Padding(
@@ -1391,8 +1438,7 @@ class _TvRailTabButtonState extends State<_TvRailTabButton> {
         child: GestureDetector(
           behavior: HitTestBehavior.opaque,
           onTap: widget.onActivate,
-          child: AnimatedContainer(
-            duration: HotstarPlayerStyle.fastMotionDuration,
+          child: Container(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 13),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(10),

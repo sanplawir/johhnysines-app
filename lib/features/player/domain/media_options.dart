@@ -11,8 +11,9 @@ import 'package:flutter/foundation.dart';
 import 'network_buffer.dart';
 
 /// libVLC's start threshold for video on demand: files, HLS, DASH and LAN
-/// servers. HLS and DASH ignore it; libVLC fixes their delay at 1 s.
-const int kVodCachingMs = 1000;
+/// servers. 1500 ms matches libvlc-android's baseline and absorbs brief Wi-Fi
+/// jitter for smoother playback without waiting noticeably at start.
+const int kVodCachingMs = 1500;
 
 /// The same for live TS, UDP, RTP and RTSP. A feed can't read ahead, so it
 /// gets half a second more slack for jitter.

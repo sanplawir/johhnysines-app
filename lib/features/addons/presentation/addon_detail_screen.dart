@@ -9,9 +9,12 @@ import '../../../core/addons/data/addon_client.dart';
 import '../../../core/addons/data/addon_repository.dart';
 import '../../../core/addons/data/addon_stream_service.dart';
 import '../../../core/network/clearance/clearance.dart';
+import '../../../core/addons/data/builtin_addons.dart';
 import '../../../core/addons/models/addon_manifest.dart';
 import '../../../core/addons/models/addon_meta.dart';
 import '../../../core/domain/entity/multimedia_item.dart';
+import '../../../core/nuvio/data/nuvio_repository.dart';
+import '../../../core/router/app_router.dart';
 import '../../../core/utils/responsive_breakpoints.dart';
 import '../../../shared/widgets/shimmer_placeholder.dart';
 import '../../../shared/widgets/thumbnail_error_placeholder.dart';
@@ -929,7 +932,13 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
       meta: meta,
       routeAddonUrl: widget.addonUrl,
     );
-    if (addon == null) return const SizedBox.shrink();
+    final hasInstantSources = ref.watch(
+      nuvioRepositoryProvider.select((s) => s.activeScrapers.isNotEmpty),
+    );
+    if (addon == null &&
+        !(widget.addonUrl == BuiltInAddons.cinemetaUrl && hasInstantSources)) {
+      return const SizedBox.shrink();
+    }
     final target = addonPlayTarget(
       meta,
       history: ref.watch(historyRepositoryProvider),
@@ -942,6 +951,7 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
     return AddonPlayButton(
       meta: meta,
       addon: addon,
+      addonUrl: widget.addonUrl,
       target: target,
       compact: compact,
     );
@@ -1393,7 +1403,19 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
       showUrl: meta.id,
       loading: _askingFor == video.id,
       onTap: own == null
-          ? search
+          ? () {
+              final enriched = item.copyWith(
+                addonUrl: widget.addonUrl ?? BuiltInAddons.cinemetaUrl,
+                episodes: [for (final v in meta.videos) v.toEpisode()],
+              );
+              PlayerRoute(
+                $extra: PlayerRouteExtra(
+                  item: enriched,
+                  videoUrl: video.id,
+                  episode: video.toEpisode(),
+                ),
+              ).push<void>(context);
+            }
           : () => _playEpisode(meta, video, own, request),
       onLongPress: search,
     );

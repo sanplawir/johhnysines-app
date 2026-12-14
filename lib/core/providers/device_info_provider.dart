@@ -109,6 +109,7 @@ Future<DeviceProfile> deviceProfile(Ref ref) async {
         tier = androidTier(
           lowRam: memory.lowRam,
           physicalRamMb: androidInfo.physicalRamSize,
+          isTv: isTv,
         );
         obeysOrientation = obeysOrientationRequests(
           isIOS: false,
@@ -149,8 +150,17 @@ Future<DeviceProfile> deviceProfile(Ref ref) async {
 /// otherwise by its RAM. device_info_plus's own `isLowRamDevice` is
 /// `MemoryInfo.lowMemory`, which says only that memory is short right now.
 @visibleForTesting
-DeviceTier androidTier({required bool lowRam, required int physicalRamMb}) =>
-    lowRam ? DeviceTier.low : _tierFromRam(physicalRamMb);
+DeviceTier androidTier({
+  required bool lowRam,
+  required int physicalRamMb,
+  bool isTv = false,
+}) {
+  if (lowRam) return DeviceTier.low;
+  if (isTv && physicalRamMb > 0 && physicalRamMb <= 2560) {
+    return DeviceTier.low;
+  }
+  return _tierFromRam(physicalRamMb);
+}
 
 /// Buckets raw megabytes. Thresholds are deliberately generous: the cost of
 /// treating a capable device as low-end is a slightly smaller buffer, while the

@@ -15,6 +15,7 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:version/version.dart';
 
 import '../config/johhnysines.dart';
+import '../network/http_defaults.dart';
 
 /// Metadata for an available JohhnySines app release.
 @immutable
@@ -44,10 +45,25 @@ class AppUpdateInfo {
 /// builds, downloads and verifies SHA-256 checksums, and launches the platform
 /// installer (auto-restarting on Windows and opening the system installer on
 /// Android / Android TV).
+/// Human-readable failure thrown on manual update checks when all manifest
+/// sources fail.
+class UpdateCheckException implements Exception {
+  const UpdateCheckException(this.message);
+  final String message;
+
+  @override
+  String toString() => message;
+}
+
 class AppUpdateService {
   AppUpdateService._();
 
   static final AppUpdateService instance = AppUpdateService._();
+
+  static const String _rawManifestFallbackUrl =
+      'https://raw.githubusercontent.com/sanplawir/johhnysines/main/version.json';
+  static const String _githubLatestReleaseApiUrl =
+      'https://api.github.com/repos/sanplawir/johhnysines/releases/latest';
 
   static final RegExp _sha256Pattern = RegExp(r'^[0-9a-fA-F]{64}$');
   static final RegExp _releaseUrlPattern = RegExp(
@@ -64,96 +80,254 @@ class AppUpdateService {
       connectTimeout: const Duration(seconds: 12),
       receiveTimeout: const Duration(minutes: 5),
       followRedirects: true,
+      headers: const <String, String>{
+        'User-Agent': kDefaultBrowserUserAgent,
+        'Accept': 'application/json',
+      },
     ),
   );
 
   bool _checkedThisSession = false;
+  Future<AppUpdateInfo?>? _inFlightCheck;
+
+  /// Normalizes a raw version/build pair where Windows or Android manifests may
+  /// pack `+build` inside [rawVersion] instead of [rawBuildNumber].
+  @visibleForTesting
+  static ({String version, int build}) normalizeVersionAndBuild(
+    String rawVersion,
+    String rawBuildNumber,
+  ) {
+    final trimmed = rawVersion.trim();
+    final plusIdx = trimmed.indexOf('+');
+    final cleanVersion =
+        (plusIdx >= 0 ? trimmed.substring(0, plusIdx) : trimmed).trim();
+    final embeddedBuild = plusIdx >= 0
+        ? (int.tryParse(trimmed.substring(plusIdx + 1).trim()) ?? 0)
+        : 0;
+    final parsedBuild = int.tryParse(rawBuildNumber.trim()) ?? 0;
+    return (
+      version: cleanVersion.isEmpty ? '0.0.0' : cleanVersion,
+      build: parsedBuild > 0 ? parsedBuild : embeddedBuild,
+    );
+  }
 
   /// Checks for a newer app release. When [manual] is false, runs at most once
   /// per app launch and silently returns null on any network error.
-  Future<AppUpdateInfo?> checkForUpdate({bool manual = false}) async {
-    if (kIsWeb) return null;
-    if (!manual && _checkedThisSession) return null;
+  Future<AppUpdateInfo?> checkForUpdate({
+    bool manual = false,
+    Dio? client,
+    @visibleForTesting String? overrideVersion,
+    @visibleForTesting String? overrideBuildNumber,
+    @visibleForTesting String? overridePlatformKey,
+    @visibleForTesting List<String>? overrideAndroidAbis,
+  }) {
+    if (kIsWeb) return Future<AppUpdateInfo?>.value(null);
+    if (!manual && _checkedThisSession) {
+      return Future<AppUpdateInfo?>.value(null);
+    }
+    final pending = _inFlightCheck;
+    if (pending != null) return pending;
+
     _checkedThisSession = true;
+    final run = _checkForUpdateInternal(
+      manual: manual,
+      dio: client ?? _dio,
+      overrideVersion: overrideVersion,
+      overrideBuildNumber: overrideBuildNumber,
+      overridePlatformKey: overridePlatformKey,
+      overrideAndroidAbis: overrideAndroidAbis,
+    );
+    _inFlightCheck = run.whenComplete(() => _inFlightCheck = null);
+    return _inFlightCheck!;
+  }
 
+  Future<AppUpdateInfo?> _checkForUpdateInternal({
+    required bool manual,
+    required Dio dio,
+    String? overrideVersion,
+    String? overrideBuildNumber,
+    String? overridePlatformKey,
+    List<String>? overrideAndroidAbis,
+  }) async {
     try {
-      final pkg = await PackageInfo.fromPlatform();
-      final currentVersion = pkg.version.trim();
-      final currentBuild = int.tryParse(pkg.buildNumber.trim()) ?? 0;
+      String rawVersion;
+      String rawBuild;
+      if (overrideVersion != null) {
+        rawVersion = overrideVersion;
+        rawBuild = overrideBuildNumber ?? '0';
+      } else {
+        final pkg = await PackageInfo.fromPlatform();
+        rawVersion = pkg.version;
+        rawBuild = pkg.buildNumber;
+      }
+      final normalized = normalizeVersionAndBuild(rawVersion, rawBuild);
+      final currentVersion = normalized.version;
+      final currentBuild = normalized.build;
 
-      final uri = Uri.parse(JohhnySines.updateManifestUrl).replace(
-        queryParameters: <String, String>{
-          't': DateTime.now().millisecondsSinceEpoch.toString(),
-        },
-      );
-      final response = await _dio.get<Object>(
-        uri.toString(),
-        options: Options(responseType: ResponseType.plain),
-      );
-      final raw = response.data?.toString();
-      if (raw == null || raw.isEmpty) return null;
-
-      final decoded = jsonDecode(raw);
-      if (decoded is! Map<String, dynamic>) return null;
-
-      final platformKey = _platformKey();
+      final platformKey = overridePlatformKey ?? _platformKey();
       if (platformKey == null) return null;
-      final section = decoded[platformKey];
-      if (section is! Map<String, dynamic>) return null;
 
-      final latestVersion = (section['version'] as String?)?.trim() ?? '';
-      final latestBuild = (section['buildNumber'] as num?)?.toInt() ?? 0;
-      final notes = (section['notes'] as String?)?.trim() ?? '';
-      if (latestVersion.isEmpty) return null;
+      Object? lastError;
 
-      if (!_isNewer(
-        currentVersion: currentVersion,
-        currentBuild: currentBuild,
-        latestVersion: latestVersion,
-        latestBuild: latestBuild,
-      )) {
-        return null;
+      // Tier 1 & 2: Static manifest JSON (GitHub Pages primary, raw repo fallback).
+      for (final manifestUrl in <String>[
+        JohhnySines.updateManifestUrl,
+        _rawManifestFallbackUrl,
+      ]) {
+        try {
+          final uri = Uri.parse(manifestUrl).replace(
+            queryParameters: <String, String>{
+              't': '${DateTime.now().millisecondsSinceEpoch}',
+            },
+          );
+          final response = await dio.get<Object>(
+            uri.toString(),
+            options: Options(
+              responseType: ResponseType.plain,
+              receiveTimeout: const Duration(seconds: 12),
+            ),
+          );
+          final parsed = await _parseManifestPayload(
+            response.data,
+            platformKey: platformKey,
+            currentVersion: currentVersion,
+            currentBuild: currentBuild,
+            overrideAndroidAbis: overrideAndroidAbis,
+          );
+          if (parsed.validPayload) return parsed.info;
+        } catch (e) {
+          lastError = e;
+        }
       }
 
-      String? url;
-      String? digest;
-      bool isOta = false;
+      // Tier 3: GitHub Releases API fallback if both static manifests failed.
+      try {
+        final response = await dio.get<Object>(
+          _githubLatestReleaseApiUrl,
+          options: Options(
+            responseType: ResponseType.plain,
+            receiveTimeout: const Duration(seconds: 12),
+            headers: const <String, String>{
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': kDefaultBrowserUserAgent,
+            },
+          ),
+        );
+        final info = await _parseGitHubReleasePayload(
+          response.data,
+          platformKey: platformKey,
+          currentVersion: currentVersion,
+          currentBuild: currentBuild,
+          overrideAndroidAbis: overrideAndroidAbis,
+        );
+        return info;
+      } catch (e) {
+        lastError = e;
+      }
 
-      if (Platform.isAndroid) {
-        final apks = section['apks'];
-        if (apks is Map<String, dynamic>) {
-          final pick = await _pickAndroidAsset(apks);
-          url = pick?.$1;
-          digest = pick?.$2;
-        }
-        url ??= section['url'] as String?;
-        digest ??= section['sha256'] as String?;
-      } else if (Platform.isIOS) {
-        final ota = section['otaUrl'] as String?;
-        if (ota != null && _otaUrlPattern.hasMatch(ota)) {
-          url = ota;
-          digest = (section['sha256'] as String?) ?? '';
-          isOta = true;
-        } else {
-          url = section['url'] as String?;
-          digest = section['sha256'] as String?;
-        }
+      if (manual && lastError != null) {
+        throw const UpdateCheckException(
+          'Unable to reach update servers. Check your internet connection and try again.',
+        );
+      }
+      return null;
+    } catch (e) {
+      if (kDebugMode) debugPrint('[AppUpdate] Check failed: $e');
+      if (manual) {
+        if (e is UpdateCheckException) rethrow;
+        throw const UpdateCheckException(
+          'Unable to reach update servers. Check your internet connection and try again.',
+        );
+      }
+      return null;
+    }
+  }
+
+  Future<({bool validPayload, AppUpdateInfo? info})> _parseManifestPayload(
+    Object? rawData, {
+    required String platformKey,
+    required String currentVersion,
+    required int currentBuild,
+    List<String>? overrideAndroidAbis,
+  }) async {
+    final decoded = rawData is Map
+        ? rawData
+        : jsonDecode(rawData?.toString() ?? '');
+    if (decoded is! Map) {
+      return (validPayload: false, info: null);
+    }
+    final sectionRaw = decoded[platformKey];
+    if (sectionRaw is! Map) {
+      return (validPayload: false, info: null);
+    }
+    final section = Map<String, dynamic>.from(sectionRaw);
+
+    final latestVersion = (section['version'] as String?)?.trim() ?? '';
+    final latestBuild = (section['buildNumber'] as num?)?.toInt() ?? 0;
+    final notes = (section['notes'] as String?)?.trim() ?? '';
+    if (latestVersion.isEmpty) {
+      return (validPayload: false, info: null);
+    }
+
+    if (!_isNewer(
+      currentVersion: currentVersion,
+      currentBuild: currentBuild,
+      latestVersion: latestVersion,
+      latestBuild: latestBuild,
+    )) {
+      return (validPayload: true, info: null);
+    }
+
+    String? url;
+    String? digest;
+    bool isOta = false;
+
+    if (platformKey == 'android') {
+      final apksRaw = section['apks'];
+      if (apksRaw is Map) {
+        final pick = await _pickAndroidAsset(
+          Map<String, dynamic>.from(apksRaw),
+          overrideAbis: overrideAndroidAbis,
+        );
+        url = pick?.$1;
+        digest = pick?.$2;
+      }
+      url ??= section['url'] as String?;
+      digest ??= section['sha256'] as String?;
+    } else if (platformKey == 'ios') {
+      final ota = section['otaUrl'] as String?;
+      if (ota != null && _otaUrlPattern.hasMatch(ota)) {
+        url = ota;
+        digest = (section['sha256'] as String?) ?? '';
+        isOta = true;
       } else {
         url = section['url'] as String?;
         digest = section['sha256'] as String?;
       }
+    } else {
+      url = section['url'] as String?;
+      digest = section['sha256'] as String?;
+    }
 
-      if (url == null || url.isEmpty) return null;
-      if (!isOta) {
-        if (!_releaseUrlPattern.hasMatch(url)) return null;
-        if (digest == null || !_sha256Pattern.hasMatch(digest)) return null;
+    if (url == null || url.isEmpty) {
+      return (validPayload: true, info: null);
+    }
+    if (!isOta) {
+      if (!_releaseUrlPattern.hasMatch(url)) {
+        return (validPayload: true, info: null);
       }
+      if (digest == null || !_sha256Pattern.hasMatch(digest)) {
+        return (validPayload: true, info: null);
+      }
+    }
 
-      final fileName = isOta
-          ? null
-          : Uri.tryParse(url)?.pathSegments.lastOrNull;
+    final fileName = isOta
+        ? null
+        : Uri.tryParse(url)?.pathSegments.lastOrNull;
 
-      return AppUpdateInfo(
+    return (
+      validPayload: true,
+      info: AppUpdateInfo(
         currentVersion: currentVersion,
         latestVersion: latestVersion,
         buildNumber: latestBuild,
@@ -162,12 +336,117 @@ class AppUpdateService {
         notes: notes,
         fileName: fileName,
         isOtaManifest: isOta,
-      );
-    } catch (e) {
-      if (kDebugMode) debugPrint('[AppUpdate] Check failed: $e');
-      if (manual) rethrow;
+      ),
+    );
+  }
+
+  Future<AppUpdateInfo?> _parseGitHubReleasePayload(
+    Object? rawData, {
+    required String platformKey,
+    required String currentVersion,
+    required int currentBuild,
+    List<String>? overrideAndroidAbis,
+  }) async {
+    final decoded = rawData is Map
+        ? rawData
+        : jsonDecode(rawData?.toString() ?? '');
+    if (decoded is! Map) return null;
+    final tagName = (decoded['tag_name'] as String?)?.trim() ?? '';
+    final latestVersion = normalizeVersionAndBuild(
+      tagName.replaceFirst(RegExp(r'^v'), ''),
+      '0',
+    ).version;
+    if (latestVersion.isEmpty ||
+        !_isNewer(
+          currentVersion: currentVersion,
+          currentBuild: currentBuild,
+          latestVersion: latestVersion,
+          latestBuild: 0,
+        )) {
       return null;
     }
+
+    final assetsRaw = decoded['assets'];
+    if (assetsRaw is! List) return null;
+    final assets = <Map<String, dynamic>>[
+      for (final a in assetsRaw)
+        if (a is Map) Map<String, dynamic>.from(a),
+    ];
+
+    final abis = overrideAndroidAbis ??
+        (platformKey == 'android' ? await _androidAbis() : const <String>[]);
+    Map<String, dynamic>? picked;
+    if (platformKey == 'windows') {
+      picked = assets
+          .where(
+            (a) =>
+                ((a['name'] as String?)?.toLowerCase().endsWith('.exe') ??
+                    false),
+          )
+          .firstOrNull;
+    } else if (platformKey == 'android') {
+      for (final abi in abis) {
+        final normalizedAbi = abi.toLowerCase();
+        final aliases = switch (normalizedAbi) {
+          'arm64-v8a' => const ['arm64-v8a', 'arm64'],
+          'armeabi-v7a' => const ['armeabi-v7a', 'armv7'],
+          _ => <String>[normalizedAbi],
+        };
+        picked = assets
+            .where((a) {
+              final name = ((a['name'] as String?) ?? '').toLowerCase();
+              return name.endsWith('.apk') &&
+                  aliases.any((alias) => name.contains(alias));
+            })
+            .firstOrNull;
+        if (picked != null) break;
+      }
+      picked ??= assets
+          .where((a) {
+            final name = ((a['name'] as String?) ?? '').toLowerCase();
+            return name.endsWith('.apk') && name.contains('universal');
+          })
+          .firstOrNull;
+    } else if (platformKey == 'ios') {
+      picked = assets
+          .where(
+            (a) =>
+                ((a['name'] as String?)?.toLowerCase().endsWith('.ipa') ??
+                    false),
+          )
+          .firstOrNull;
+    }
+    if (picked == null) return null;
+
+    final url = picked['browser_download_url'] as String?;
+    final name = picked['name'] as String?;
+    if (url == null || !_releaseUrlPattern.hasMatch(url)) return null;
+
+    var sha = '';
+    final rawDigest = (picked['digest'] as String?)?.trim() ?? '';
+    if (rawDigest.toLowerCase().startsWith('sha256:')) {
+      sha = rawDigest.substring('sha256:'.length).trim();
+    }
+    if (!_sha256Pattern.hasMatch(sha) && name != null) {
+      final body = (decoded['body'] as String?) ?? '';
+      final escapedName = RegExp.escape(name);
+      final bodyMatch = RegExp(
+        '([0-9a-fA-F]{64})\\s+\\*?.*$escapedName|$escapedName[^0-9a-fA-F]*([0-9a-fA-F]{64})',
+        caseSensitive: false,
+      ).firstMatch(body);
+      sha = (bodyMatch?.group(1) ?? bodyMatch?.group(2) ?? '').trim();
+    }
+    if (!_sha256Pattern.hasMatch(sha)) return null;
+
+    return AppUpdateInfo(
+      currentVersion: currentVersion,
+      latestVersion: latestVersion,
+      buildNumber: 0,
+      downloadUrl: url,
+      sha256: sha.toLowerCase(),
+      notes: ((decoded['name'] as String?) ?? '').trim(),
+      fileName: name,
+    );
   }
 
   /// Downloads the update package (with progress), verifies its SHA-256
@@ -284,20 +563,30 @@ class AppUpdateService {
     );
   }
 
-  Future<(String, String)?> _pickAndroidAsset(Map<String, dynamic> apks) async {
+  Future<List<String>> _androidAbis() async {
     try {
       final android = await DeviceInfoPlugin().androidInfo;
-      for (final abi in android.supportedAbis) {
-        final entry = apks[abi];
-        if (entry is Map<String, dynamic>) {
-          final url = entry['url'] as String?;
-          final sha = entry['sha256'] as String?;
-          if (url != null && sha != null) return (url, sha);
-        }
+      return android.supportedAbis;
+    } catch (_) {
+      return const <String>[];
+    }
+  }
+
+  Future<(String, String)?> _pickAndroidAsset(
+    Map<String, dynamic> apks, {
+    List<String>? overrideAbis,
+  }) async {
+    final abis = overrideAbis ?? await _androidAbis();
+    for (final abi in abis) {
+      final entry = apks[abi];
+      if (entry is Map) {
+        final url = entry['url'] as String?;
+        final sha = entry['sha256'] as String?;
+        if (url != null && sha != null) return (url, sha);
       }
-    } catch (_) {}
+    }
     final universal = apks['universal'];
-    if (universal is Map<String, dynamic>) {
+    if (universal is Map) {
       final url = universal['url'] as String?;
       final sha = universal['sha256'] as String?;
       if (url != null && sha != null) return (url, sha);

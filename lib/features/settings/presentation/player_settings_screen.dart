@@ -226,6 +226,26 @@ class PlayerSettingsScreen extends ConsumerWidget {
                             !playerSettings.hardwareDecoding,
                           ),
                     ),
+                  if (profile?.isTv == true &&
+                      platform == TargetPlatform.android)
+                    SettingsTile(
+                      icon: Icons.tv_rounded,
+                      title: 'Compatibility video surface',
+                      subtitle: playerSettings.tvCompatibilitySurface
+                          ? 'PlatformView enabled (use only if video flickers or is black)'
+                          : 'Texture surface (recommended for smooth Android TV)',
+                      trailing: Switch(
+                        value: playerSettings.tvCompatibilitySurface,
+                        onChanged: (val) => ref
+                            .read(playerSettingsProvider.notifier)
+                            .setTvCompatibilitySurface(val),
+                      ),
+                      onTap: () => ref
+                          .read(playerSettingsProvider.notifier)
+                          .setTvCompatibilitySurface(
+                            !playerSettings.tvCompatibilitySurface,
+                          ),
+                    ),
                   SettingsTile(
                     icon: Icons.volume_up_rounded,
                     title: 'Maximum volume',

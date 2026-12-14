@@ -73,6 +73,26 @@ class NuvioRepository extends _$NuvioRepository {
   static const String _autoUpdateKey = 'nuvio_auto_update_v1';
   static const String _codePrefix = 'nuvio_code_';
   static const String _settingsPrefix = 'nuvio_scraper_settings_';
+  static const String _builtInSeededKey = 'nuvio_builtin_seeded_v1';
+
+  /// Default built-in direct-HTTP provider manifest seeded once for
+  /// zero-configuration OnStream-style playback.
+  static const String kBuiltInManifestUrl =
+      'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json';
+
+  /// Curated fast direct-HTTP scrapers enabled by default on first launch so
+  /// low-RAM Android TV and mobile boxes stay responsive. Users can toggle all
+  /// remaining scrapers at any time in Add-ons -> Nuvio settings.
+  static const Set<String> kDefaultInstantScraperIds = <String>{
+    'vixsrc',
+    'vidlink',
+    'yflix',
+    'vidnest',
+    'streamflix',
+    'moviebox',
+    'showbox',
+    'dahmermovies',
+  };
 
   /// Value matched against a scraper's `supportedPlatforms` /
   /// `disabledPlatforms`, like Nuvio's `currentPluginPlatform()`.
@@ -96,6 +116,7 @@ class NuvioRepository extends _$NuvioRepository {
   /// launch that builds this provider and updates in the same breath does not
   /// look at an empty list.
   Future<void> _loaded = Future<void>.value();
+  Future<void>? _seeding;
 
   @override
   NuvioState build() {
@@ -127,11 +148,62 @@ class NuvioRepository extends _$NuvioRepository {
         isLoading: false,
         autoUpdate: prefs.getBool(_autoUpdateKey) ?? true,
       );
+      unawaited(ensureBuiltInSeeded());
       // No update from here: the launch runs [autoUpdate] once for every
       // extension system, and a second pass would fetch everything twice.
     } catch (error) {
       if (kDebugMode) debugPrint('[Nuvio] load failed: $error');
       state = const NuvioState(repos: [], isLoading: false);
+    }
+  }
+
+  /// Ensures the built-in direct-HTTP provider manifest is seeded once on
+  /// first launch. Safe to await from 1-click playback so cold-start taps still
+  /// find direct sources immediately.
+  Future<void> ensureBuiltInSeeded() {
+    return _seeding ??= _seedBuiltInOnce().whenComplete(() {
+      _seeding = null;
+    });
+  }
+
+  Future<void> _seedBuiltInOnce() async {
+    try {
+      await _loaded;
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(_builtInSeededKey) == true) return;
+
+      final alreadyInstalled = state.repos.any(
+        (r) => r.manifestUrl == kBuiltInManifestUrl,
+      );
+      if (alreadyInstalled) {
+        await prefs.setBool(_builtInSeededKey, true);
+        return;
+      }
+
+      final manifest = await fetchManifest(kBuiltInManifestUrl);
+      final now = DateTime.now();
+      final disabled = <String>{
+        for (final scraper in manifest.scrapers)
+          if (!kDefaultInstantScraperIds.contains(scraper.id)) scraper.id,
+      };
+      final enabled = <String>{
+        for (final scraper in manifest.scrapers)
+          if (kDefaultInstantScraperIds.contains(scraper.id)) scraper.id,
+      };
+      final repo = NuvioRepo(
+        manifestUrl: kBuiltInManifestUrl,
+        manifest: manifest,
+        disabledScrapers: disabled,
+        enabledOverrides: enabled,
+        addedAt: now,
+        lastCheckedAt: now,
+        lastUpdatedAt: now,
+      );
+      await _persist([...state.repos, repo]);
+      await prefs.setBool(_builtInSeededKey, true);
+      unawaited(prefetchCode(repo));
+    } catch (error) {
+      if (kDebugMode) debugPrint('[Nuvio] built-in seed deferred: $error');
     }
   }
 

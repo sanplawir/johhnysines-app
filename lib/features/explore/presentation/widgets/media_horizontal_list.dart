@@ -20,6 +20,7 @@ class MediaHorizontalList extends StatefulWidget {
   final List<MultimediaItem> mediaList;
   final ViewAllCategory category;
   final void Function(MultimediaItem)? onTap;
+  final void Function(MultimediaItem)? onLongPress;
   final bool showViewAll;
   final String? heroTagPrefix;
   final VoidCallback? onViewAll;
@@ -30,6 +31,7 @@ class MediaHorizontalList extends StatefulWidget {
     required this.mediaList,
     required this.category,
     this.onTap,
+    this.onLongPress,
     this.showViewAll = true,
     this.heroTagPrefix,
     this.onViewAll,
@@ -311,6 +313,9 @@ class _MediaHorizontalListState extends State<MediaHorizontalList> {
                           ).push<void>(context);
                         }
                       },
+                      onLongPress: widget.onLongPress == null
+                          ? null
+                          : () => widget.onLongPress!(item),
                     ),
                   );
                 },

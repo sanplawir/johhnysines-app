@@ -29,6 +29,7 @@
         android:name="dev.akash.cs3engine.android.ExtensionHostApplication"
         android:icon="@mipmap/ic_launcher"
         android:banner="@drawable/banner"
+        android:largeHeap="true"
         android:networkSecurityConfig="@xml/network_security_config"
         android:fullBackupContent="@xml/backup_rules"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -77,10 +78,11 @@
             android:name="flutterEmbedding"
             android:value="2" />
 
-        <!-- Explicitly enable Impeller -->
+        <!-- Use Skia GLES on Android / Android TV so low-RAM TV GPUs avoid
+             Impeller compositor stalls over active video textures. -->
         <meta-data
             android:name="io.flutter.embedding.android.EnableImpeller"
-            android:value="true"
+            android:value="false"
             tools:replace="android:value" />
 
     </application>

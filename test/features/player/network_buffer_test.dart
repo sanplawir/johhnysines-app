@@ -60,7 +60,7 @@ void main() {
   testWidgets('each media asks for its own read-ahead, in KiB', variant: texturePlatform, (
     tester,
   ) async {
-    await pumpPlayer(tester);
+    await pumpPlayer(tester, isTv: false);
     await settle(tester);
 
     expect(
@@ -90,11 +90,11 @@ void main() {
 
     expect(
       createdOptions().where((o) => o.startsWith('--network-caching=')),
-      ['--network-caching=1000'],
+      ['--network-caching=1500'],
     );
     expect(
       lastMediaOptions().where((o) => o.startsWith(':network-caching=')),
-      [':network-caching=1000'],
+      [':network-caching=1500'],
       reason: 'the buffer must not add a second caching option',
     );
 

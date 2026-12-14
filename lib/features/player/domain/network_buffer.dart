@@ -69,7 +69,7 @@ const int kTorrentCacheFloorMb = 64;
 
 /// The smallest HLS/DASH buffer, in seconds: under this a slow patch empties
 /// it.
-const int kAdaptiveFloorSeconds = 20;
+const int kAdaptiveFloorSeconds = 25;
 
 /// What kind of media a plan is for (spec 1.2's table).
 enum BufferMedia {
@@ -173,6 +173,7 @@ BufferPlan bufferPlanFor({
   required DeviceMemory memory,
   required int fallbackRamMb,
   required bool metered,
+  bool isTv = false,
   int? fileBytes,
   Duration? runtime,
   String label = '',
@@ -180,7 +181,11 @@ BufferPlan bufferPlanFor({
   int? maxHeight,
   int? overrideMb,
 }) {
-  final capMb = bufferCapMb(memory, fallbackRamMb: fallbackRamMb);
+  var capMb = bufferCapMb(memory, fallbackRamMb: fallbackRamMb);
+  if (isTv) {
+    final tvCeiling = fallbackRamMb <= 2560 ? 48 : 64;
+    if (capMb > tvCeiling) capMb = tvCeiling;
+  }
   final (kbps, from) = estimateBitrateKbps(
     fileBytes: fileBytes,
     runtime: runtime,

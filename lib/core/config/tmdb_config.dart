@@ -63,14 +63,21 @@ class TmdbConfig {
   /// and on a desktop OS (retina displays at large hero sizes hit the same
   /// wall). Tablet stays on mobile sizes: iPad-class screens render posters at
   /// ~200 dp wide, where `w500` is already adequate at 2× DPR.
-  static bool get _needsHighRes => _profile.isTv || _profile.isDesktopOS;
+  /// Desktop OS and high-RAM TVs get full high-res artwork; low/standard TVs
+  /// and phones use w1280/w500 (or w342 on low-RAM devices) to keep memory and
+  /// raster frame times smooth.
+  static bool get _needsHighRes =>
+      _profile.isDesktopOS || (_profile.isTv && _profile.tier == DeviceTier.high);
 
-  /// TV and desktop get `original`, TMDB's max, typically ≥ 1920 px wide.
+  /// Desktop / 6GB+ TV get `original`; standard TV & mobile use `w1280`.
   static String get backdropSizeUrl =>
       '$_imageRoot/${_needsHighRes ? 'original' : 'w1280'}';
 
-  static String get posterSizeUrl =>
-      '$_imageRoot/${_needsHighRes ? 'w780' : 'w500'}';
+  static String get posterSizeUrl {
+    if (_needsHighRes) return '$_imageRoot/w780';
+    if (_profile.isLowEnd) return '$_imageRoot/w342';
+    return '$_imageRoot/w500';
+  }
 
   /// Cast head-shot and thumbnail size.
   static String get profileSizeUrl =>

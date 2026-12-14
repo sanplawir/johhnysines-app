@@ -12,6 +12,7 @@ class MultimediaCard extends ConsumerWidget {
   final String? imageUrl;
   final String title;
   final VoidCallback onTap;
+  final VoidCallback? onLongPress;
   final String heroTag;
   final bool isPortrait;
   final FocusNode? focusNode;
@@ -21,6 +22,7 @@ class MultimediaCard extends ConsumerWidget {
     required this.imageUrl,
     required this.title,
     required this.onTap,
+    this.onLongPress,
     required this.heroTag,
     this.isPortrait = true,
     this.focusNode,
@@ -64,6 +66,8 @@ class MultimediaCard extends ConsumerWidget {
               imageUrl: imageUrl ?? '',
               fit: BoxFit.cover,
               width: double.infinity,
+              fadeInDuration: const Duration(milliseconds: 100),
+              fadeOutDuration: Duration.zero,
               // Without this the source decodes whole: a `w780` TV/desktop
               // poster is 780x1170 = 3.65 MB of bitmap for a card painted
               // 400 px wide, and a plugin that serves a 2000x3000 poster is
@@ -105,6 +109,7 @@ class MultimediaCard extends ConsumerWidget {
     return RepaintBoundary(
       child: CardsWrapper(
         onTap: onTap,
+        onLongPress: onLongPress,
         focusNode: focusNode,
         scaleFactor: 1.05,
         child: SizedBox(

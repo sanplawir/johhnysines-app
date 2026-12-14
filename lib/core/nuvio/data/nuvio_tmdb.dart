@@ -96,6 +96,38 @@ class NuvioTmdbService {
   /// Nuvio scrapers expect a numeric TMDB id. When all we have is an IMDb id
   /// (add-on catalogues, Trakt imports, Stremio-style ids) resolve it the same
   /// way Nuvio does — `/find/{imdb}` — and remember the answer.
+  /// Keyless IMDb -> TMDB id fallback using Cinemeta's public metadata endpoint,
+  /// which exposes `moviedb_id` for nearly all movies and series without requiring
+  /// a user-supplied TMDB API key.
+  Future<String?> _cinemetaTmdbFallback(
+    String imdbId, {
+    required String type,
+    required String cacheKey,
+  }) async {
+    try {
+      final cinemetaType = type == 'tv' || type == 'series' ? 'series' : 'movie';
+      final response = await _dio.get<dynamic>(
+        'https://v3-cinemeta.strem.io/meta/$cinemetaType/$imdbId.json',
+      );
+      final data = response.data;
+      if (data is Map) {
+        final meta = data['meta'];
+        if (meta is Map) {
+          final moviedb = meta['moviedb_id']?.toString().trim();
+          if (moviedb != null &&
+              moviedb.isNotEmpty &&
+              RegExp(r'^\d+$').hasMatch(moviedb)) {
+            _imdbToTmdb[cacheKey] = moviedb;
+            return moviedb;
+          }
+        }
+      }
+    } catch (_) {
+      // Fall through cleanly on offline / missing entry.
+    }
+    return null;
+  }
+
   Future<String?> tmdbIdForImdbId(String imdbId, {required String type}) async {
     final trimmed = imdbId.trim();
     if (!trimmed.startsWith('tt')) return trimmed;
@@ -104,7 +136,9 @@ class NuvioTmdbService {
     if (cached != null) return cached;
 
     final key = _key();
-    if (key.isEmpty) return null;
+    if (key.isEmpty) {
+      return _cinemetaTmdbFallback(trimmed, type: type, cacheKey: cacheKey);
+    }
 
     final response = await _dio.get<dynamic>(
       '$_base/find/$trimmed',

@@ -43,6 +43,7 @@ import '../../../../core/providers/device_info_provider.dart';
 import 'dart:async';
 
 import 'widgets/dashboard_header_bar.dart';
+import '../../../../core/services/instant_playback_service.dart';
 
 class HomeScreen extends ConsumerStatefulWidget {
   const HomeScreen({super.key});
@@ -245,7 +246,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                         const SizedBox(width: 6),
                         Flexible(
                           child: Text(
-                            activeProvider?.name ?? l10n.none,
+                            activeProvider?.name ?? 'Direct',
                             overflow: TextOverflow.ellipsis,
                             maxLines: 1,
                             style: TextStyle(
@@ -322,10 +323,6 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
       );
     }
 
-    if (ref.watch(activeProviderProvider) == null) {
-      return _buildNoProviderState(context, l10n, isWidescreen: isWidescreen);
-    }
-
     return switch (state) {
       HomeLoading() => _checkGate(
         _withGradientEdgeHint(
@@ -363,10 +360,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     onNavigateUp: () => _firstActionFocusNode.requestFocus(),
                     onControllerReady: (c) =>
                         setState(() => _carouselController = c),
-                    onTap: (item) {
-                      DetailsRoute($extra: DetailsRouteExtra(item: item))
-                          .push<void>(context);
-                    },
+                    onTap: (item) => openItemPrimaryAction(context, item),
                   ),
                 )
               else if (data.isNotEmpty)
@@ -377,10 +371,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                     onNavigateUp: () => _firstActionFocusNode.requestFocus(),
                     onControllerReady: (c) =>
                         setState(() => _carouselController = c),
-                    onTap: (item) {
-                      DetailsRoute($extra: DetailsRouteExtra(item: item))
-                          .push<void>(context);
-                    },
+                    onTap: (item) => openItemPrimaryAction(context, item),
                   ),
                 )
               else if (!isWidescreen)
@@ -426,10 +417,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen>
                       mediaList: entry.value,
                       category: ViewAllCategory.providerContent,
                       showViewAll: true,
-                      onTap: (item) {
-                        DetailsRoute($extra: DetailsRouteExtra(item: item))
-                            .push<void>(context);
-                      },
+                      onTap: (item) => openItemPrimaryAction(context, item),
+                      onLongPress: (item) => openItemDetails(context, item),
                       heroTagPrefix: 'home',
                     );
                   },

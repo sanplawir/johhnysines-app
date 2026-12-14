@@ -7,6 +7,8 @@ import 'package:dio/dio.dart';
 
 import '../../../../core/addons/data/addon_client.dart';
 import '../../../../core/addons/data/addon_repository.dart';
+import '../../../../core/addons/data/builtin_addons.dart';
+import '../../../../core/addons/models/addon_meta.dart';
 import '../../../../core/cloudstream/cloudstream_provider.dart';
 import '../../../../core/extensions/extension_manager.dart';
 import '../../../../core/extensions/base_provider.dart';
@@ -756,22 +758,26 @@ Stream<SearchAggregateState> searchResults(Ref ref) {
 
 class SearchSuggestionState {
   final List<String> suggestions;
+  final List<MultimediaItem> previewItems;
   final bool isLoading;
   final String query;
 
   const SearchSuggestionState({
     this.suggestions = const [],
+    this.previewItems = const [],
     this.isLoading = false,
     this.query = '',
   });
 
   SearchSuggestionState copyWith({
     List<String>? suggestions,
+    List<MultimediaItem>? previewItems,
     bool? isLoading,
     String? query,
   }) {
     return SearchSuggestionState(
       suggestions: suggestions ?? this.suggestions,
+      previewItems: previewItems ?? this.previewItems,
       isLoading: isLoading ?? this.isLoading,
       query: query ?? this.query,
     );
@@ -781,11 +787,13 @@ class SearchSuggestionState {
 @riverpod
 class SearchSuggestionController extends _$SearchSuggestionController {
   Timer? _debounce;
+  CancelToken? _cancelToken;
 
   @override
   SearchSuggestionState build() {
     ref.onDispose(() {
       _debounce?.cancel();
+      _cancelToken?.cancel();
     });
     return const SearchSuggestionState();
   }
@@ -796,9 +804,12 @@ class SearchSuggestionController extends _$SearchSuggestionController {
     final trimmed = query.trim();
     if (trimmed.length < 2) {
       _debounce?.cancel();
+      _cancelToken?.cancel();
+      _cancelToken = null;
       state = state.copyWith(
         query: query,
         suggestions: const [],
+        previewItems: const [],
         isLoading: false,
       );
       return;
@@ -807,19 +818,94 @@ class SearchSuggestionController extends _$SearchSuggestionController {
     state = state.copyWith(query: query, isLoading: true);
 
     _debounce?.cancel();
-    _debounce = Timer(const Duration(milliseconds: 350), () async {
+    _debounce = Timer(const Duration(milliseconds: 280), () async {
+      _cancelToken?.cancel();
+      final token = _cancelToken = CancelToken();
       try {
+        final addonClient = ref.read(addonClientProvider);
+        final cinemeta = BuiltInAddons.cinemeta;
         final tmdb = ref.read(tmdbServiceProvider);
-        final suggestions = await tmdb.getSuggestions(
-          query: query,
-          language: 'en-US',
-        );
-        if (state.query == query) {
-          state = state.copyWith(suggestions: suggestions, isLoading: false);
+
+        final results = await Future.wait<Object>(<Future<Object>>[
+          addonClient
+              .catalog(
+                cinemeta,
+                type: 'movie',
+                id: 'top',
+                extra: {'search': trimmed},
+                cancelToken: token,
+              )
+              .catchError((Object _) => const <AddonMetaPreview>[]),
+          addonClient
+              .catalog(
+                cinemeta,
+                type: 'series',
+                id: 'top',
+                extra: {'search': trimmed},
+                cancelToken: token,
+              )
+              .catchError((Object _) => const <AddonMetaPreview>[]),
+          tmdb
+              .getSuggestions(query: query, language: 'en-US')
+              .catchError((Object _) => const <String>[]),
+        ]);
+        if (token.isCancelled || state.query != query) return;
+
+        final moviePreviews = results[0] as List<AddonMetaPreview>;
+        final seriesPreviews = results[1] as List<AddonMetaPreview>;
+        final tmdbSuggestions = results[2] as List<String>;
+
+        final combined = <MultimediaItem>[];
+        final seenIds = <String>{};
+        final maxLen = moviePreviews.length > seriesPreviews.length
+            ? moviePreviews.length
+            : seriesPreviews.length;
+        for (var i = 0; i < maxLen && combined.length < 8; i++) {
+          if (i < moviePreviews.length) {
+            final m = moviePreviews[i];
+            if (m.id.isNotEmpty && seenIds.add('m:${m.id}')) {
+              combined.add(
+                m.toMultimediaItem(addonUrl: BuiltInAddons.cinemetaUrl),
+              );
+            }
+          }
+          if (combined.length < 8 && i < seriesPreviews.length) {
+            final s = seriesPreviews[i];
+            if (s.id.isNotEmpty && seenIds.add('s:${s.id}')) {
+              combined.add(
+                s.toMultimediaItem(addonUrl: BuiltInAddons.cinemetaUrl),
+              );
+            }
+          }
         }
+
+        final lowerQ = trimmed.toLowerCase();
+        combined.sort((a, b) {
+          final al = a.title.toLowerCase();
+          final bl = b.title.toLowerCase();
+          final aStarts = al.startsWith(lowerQ) ? 0 : 1;
+          final bStarts = bl.startsWith(lowerQ) ? 0 : 1;
+          return aStarts.compareTo(bStarts);
+        });
+
+        final textSuggestions = tmdbSuggestions.isNotEmpty
+            ? tmdbSuggestions
+            : <String>[
+                for (final item in combined.take(4)) item.title,
+              ];
+
+        state = state.copyWith(
+          suggestions: textSuggestions,
+          previewItems: combined,
+          isLoading: false,
+        );
       } catch (_) {
-        if (state.query == query) {
-          state = state.copyWith(suggestions: const [], isLoading: false);
+        if (!token.isCancelled && state.query == query) {
+          state = state.copyWith(
+            suggestions: const [],
+            previewItems: const [],
+            isLoading: false,
+          );
         }
       }
     });
@@ -827,6 +913,8 @@ class SearchSuggestionController extends _$SearchSuggestionController {
 
   void clear() {
     _debounce?.cancel();
+    _cancelToken?.cancel();
+    _cancelToken = null;
     state = const SearchSuggestionState();
   }
 }

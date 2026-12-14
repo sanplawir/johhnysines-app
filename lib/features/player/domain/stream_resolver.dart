@@ -23,6 +23,7 @@ import '../../../core/addons/data/addon_own_links.dart';
 import '../../../core/addons/data/addon_playback_launcher.dart';
 import '../../../core/addons/data/addon_repository.dart';
 import '../../../core/addons/data/addon_stream_service.dart';
+import '../../../core/addons/data/builtin_addons.dart';
 import '../../../core/addons/models/addon_manifest.dart';
 import '../../../core/addons/models/addon_meta.dart' show kAddonItemSource;
 import '../../../core/domain/entity/multimedia_item.dart';
@@ -33,6 +34,7 @@ import '../../../core/storage/history_repository.dart';
 import '../../../core/network/http_defaults.dart';
 import '../../../core/network/clearance/clearance.dart';
 import '../../../core/network/probe_answer.dart';
+import '../../../core/services/instant_playback_service.dart';
 import '../../../core/utils/app_utils.dart';
 import '../../../core/utils/stream_quality_sorter.dart';
 import '../../../l10n/generated/app_localizations.dart';
@@ -300,10 +302,18 @@ Future<ResolvedPlayback> resolvePlayback({
 
   final preloaded = preloadedStreams ?? const <StreamResult>[];
   // A Stremio item's links come from the add-on it came from (Stremio direct
-  // play) - for an episode after the first too - never from a plugin.
+  // play) - for an episode after the first too - never from a plugin, unless
+  // it came from a metadata-only built-in catalog such as Cinemeta.
   final addon = _addonOf(read, item);
   final provider = _resolveProvider(read, item);
-  if (provider == null && addon == null && preloaded.isEmpty) {
+  final useInstant =
+      preloaded.isEmpty &&
+      provider == null &&
+      item.streamAddonUrl == null &&
+      (item.addonUrl == BuiltInAddons.cinemetaUrl ||
+          (addon != null &&
+              !(addon.manifest?.hasResource('stream') ?? false)));
+  if (provider == null && addon == null && preloaded.isEmpty && !useInstant) {
     throw const StreamResolutionException(StreamResolutionFailure.noProvider);
   }
   if (videoUrl.isEmpty && preloaded.isEmpty) {
@@ -316,11 +326,20 @@ Future<ResolvedPlayback> resolvePlayback({
   // tapped source first and have ranked the rest themselves. An add-on's
   // answer comes ranked too, best first, as its Play button would play it.
   final handPicked = preloaded.isNotEmpty;
-  final ranked = handPicked || addon != null;
+  final ranked =
+      handPicked || (addon?.manifest?.hasResource('stream') ?? false);
 
   List<StreamResult> raw;
   if (handPicked) {
     raw = preloaded;
+  } else if (useInstant) {
+    raw = await resolveInstantPlaybackStreams(
+      read: read,
+      item: item,
+      videoUrl: videoUrl,
+      onCandidates: onCandidates,
+      isCancelled: isCancelled,
+    );
   } else if (addon != null) {
     raw = await _addonStreams(read, addon, item, videoUrl);
   } else {

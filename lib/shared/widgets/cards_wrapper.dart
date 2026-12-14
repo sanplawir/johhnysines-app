@@ -206,21 +206,34 @@ class _CardsWrapperState extends State<CardsWrapper>
         if (!mounted) return;
         final ro = context.findRenderObject();
         if (ro is! RenderBox || !ro.hasSize || !ro.attached) return;
-        const duration = Duration(milliseconds: 380);
-        const curve = Curves.fastOutSlowIn;
+        const duration = Duration(milliseconds: 200);
+        const curve = Curves.easeOutCubic;
 
-        // Horizontal: always center the focused card inside its row so the
-        // active card stays in the middle of the screen as the user walks
-        // along the row.
-        Scrollable.maybeOf(
-          context,
-          axis: Axis.horizontal,
-        )?.position.ensureVisible(
-          ro,
-          alignment: 0.5,
-          duration: duration,
-          curve: curve,
-        );
+        // Horizontal: only scroll when the focused card isn't comfortably inside
+        // the viewport, avoiding per-step animation churn during fast scrolling.
+        final hScroll = Scrollable.maybeOf(context, axis: Axis.horizontal);
+        if (hScroll != null && hScroll.context.mounted) {
+          bool needsHScroll = true;
+          final hBox = hScroll.context.findRenderObject();
+          if (hBox is RenderBox && hBox.hasSize && hBox.attached) {
+            try {
+              final left = ro.localToGlobal(Offset.zero, ancestor: hBox).dx;
+              final right = left + ro.size.width;
+              const margin = 20.0;
+              if (left >= margin && right <= hBox.size.width - margin) {
+                needsHScroll = false;
+              }
+            } catch (_) {}
+          }
+          if (needsHScroll) {
+            hScroll.position.ensureVisible(
+              ro,
+              alignment: 0.5,
+              duration: duration,
+              curve: curve,
+            );
+          }
+        }
 
         // Vertical: only scroll if the row is actually clipped. Target the
         // horizontal parent scrollable row's RenderObject to prevent
@@ -230,7 +243,6 @@ class _CardsWrapperState extends State<CardsWrapper>
         if (vScroll != null && vScroll.context.mounted) {
           final scrollBox = vScroll.context.findRenderObject();
           if (scrollBox is RenderBox && scrollBox.hasSize && scrollBox.attached) {
-            final hScroll = Scrollable.maybeOf(context, axis: Axis.horizontal);
             final targetContext = (hScroll != null && hScroll.context.mounted)
                 ? hScroll.context
                 : context;

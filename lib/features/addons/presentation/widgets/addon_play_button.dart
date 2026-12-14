@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../../core/addons/data/addon_stream_service.dart';
+import '../../../../core/addons/data/builtin_addons.dart';
 import '../../../../core/addons/models/addon_manifest.dart';
 import '../../../../core/addons/models/addon_meta.dart';
 import '../../../../core/addons/models/addon_stream_source.dart';
+import '../../../../core/router/app_router.dart';
 import '../../../../core/storage/history_repository.dart';
 import '../../../../core/utils/layout_constants.dart';
 import '../../../../l10n/generated/app_localizations.dart';
@@ -27,13 +29,18 @@ class AddonPlayButton extends ConsumerStatefulWidget {
     required this.meta,
     required this.addon,
     required this.target,
+    this.addonUrl,
     this.compact = false,
   });
 
   final AddonMeta meta;
 
-  /// The install that described [meta] and serves its links.
-  final ManagedAddon addon;
+  /// The install that described [meta] and serves its links, or null when
+  /// using built-in instant playback.
+  final ManagedAddon? addon;
+
+  /// Manifest URL to record on the playback item when [addon] is null.
+  final String? addonUrl;
 
   /// The episode it plays, or null for a movie.
   final AddonVideo? target;
@@ -107,6 +114,22 @@ class _AddonPlayButtonState extends ConsumerState<AddonPlayButton> {
     // meanwhile, because a disabled button cannot hold a remote's focus, and
     // then nothing would have it when the player closes.
     if (_launching) return;
+    final ownAddon = widget.addon;
+    if (ownAddon == null) {
+      final item = widget.meta.toMultimediaItem(
+        addonUrl: widget.addonUrl ?? BuiltInAddons.cinemetaUrl,
+      );
+      await PlayerRoute(
+        $extra: PlayerRouteExtra(
+          item: item,
+          videoUrl: widget.target?.id ?? widget.meta.id,
+          episode: widget.target?.toEpisode(),
+        ),
+      ).push<void>(context);
+      if (mounted) _focus.requestFocus();
+      return;
+    }
+
     setState(() => _launching = true);
     // Asked again: a link from when the page opened may have expired since,
     // and within the add-on client's cache the answer is the same one. Should
@@ -114,7 +137,7 @@ class _AddonPlayButtonState extends ConsumerState<AddonPlayButton> {
     // try.
     final now = await ownPlayableLinks(
       ref.read(addonStreamServiceProvider),
-      widget.addon,
+      ownAddon,
       _request,
       personWaiting: true,
     );
@@ -122,7 +145,7 @@ class _AddonPlayButtonState extends ConsumerState<AddonPlayButton> {
     await playAddonLinks(
       context,
       ref,
-      item: widget.meta.toMultimediaItem(addonUrl: widget.addon.manifestUrl),
+      item: widget.meta.toMultimediaItem(addonUrl: ownAddon.manifestUrl),
       request: _request,
       links: now.isNotEmpty ? now : links,
       episode: widget.target?.toEpisode(),
@@ -135,13 +158,15 @@ class _AddonPlayButtonState extends ConsumerState<AddonPlayButton> {
 
   @override
   Widget build(BuildContext context) {
-    final links =
-        ref
-            .watch(ownLinksProvider(ownLinksKey(widget.addon, _request)))
-            .asData
-            ?.value ??
-        const <AddonStreamSource>[];
-    if (links.isEmpty) {
+    final ownAddon = widget.addon;
+    final links = ownAddon == null
+        ? const <AddonStreamSource>[]
+        : ref
+                  .watch(ownLinksProvider(ownLinksKey(ownAddon, _request)))
+                  .asData
+                  ?.value ??
+              const <AddonStreamSource>[];
+    if (ownAddon != null && links.isEmpty) {
       _shown = false;
       return const SizedBox.shrink();
     }

@@ -8,6 +8,7 @@ import '../../../../core/storage/storage_service.dart';
 import '../../../../core/extensions/base_provider.dart';
 import '../../../../core/network/clearance/clearance.dart';
 import '../../../../core/network/clearance/site_checks.dart';
+import '../../../../core/services/instant_playback_service.dart';
 
 import './home_state.dart';
 
@@ -36,13 +37,12 @@ class HomeData extends _$HomeData {
   HomeState build() {
     _fetchToken++;
     final activeProvider = ref.watch(activeProviderProvider);
-    if (activeProvider == null) {
-      return const HomeNoProvider();
+    if (activeProvider != null) {
+      _watchChecks(activeProvider);
     }
-    _watchChecks(activeProvider);
 
-    // Start initial fetch. The screen reads the start as it builds the wait,
-    // before the fetch runs.
+    // Start initial fetch. When no CloudStream provider is selected, Home
+    // automatically loads the built-in OnStream-style instant catalog.
     fetchStartedAt = _now();
     Future.microtask(() => fetch());
     return const HomeLoading();
@@ -55,7 +55,18 @@ class HomeData extends _$HomeData {
 
     final activeProvider = ref.read(activeProviderProvider);
     if (activeProvider == null) {
-      state = const HomeNoProvider();
+      try {
+        final items = await fetchBuiltInInstantCatalog(ref);
+        if (!_isCurrent(token)) return;
+        if (items.isEmpty) {
+          state = const HomeOffline();
+          return;
+        }
+        state = HomeSuccess(items);
+      } catch (e) {
+        if (!_isCurrent(token)) return;
+        state = _looksOffline(e) ? const HomeOffline() : HomeError(e.toString());
+      }
       return;
     }
 
