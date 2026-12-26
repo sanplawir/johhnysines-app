@@ -20,6 +20,7 @@ import '../../../../shared/widgets/loading_indicator.dart';
 import '../../../../core/utils/responsive_breakpoints.dart';
 import '../../../../core/domain/entity/multimedia_item.dart';
 import '../../../../core/addons/models/addon_meta.dart' show kAddonItemSource;
+import '../../../../core/services/instant_playback_service.dart';
 import '../../../../shared/widgets/cards_wrapper.dart';
 import '../../data/explore_mode_provider.dart';
 
@@ -405,6 +406,10 @@ void _navigateToItem(
 
   if (isAddon) {
     final listed = parseAddonSearchItemUrl(item.url);
+    if (listed == null && item.contentType == MultimediaContentType.movie) {
+      openItemPrimaryAction(context, item);
+      return;
+    }
     AddonDetailRoute(
       type:
           listed?.type ??

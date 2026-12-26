@@ -3,7 +3,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 
+import '../../../../core/addons/data/builtin_addons.dart';
+import '../../../../core/addons/models/addon_meta.dart' show kAddonItemSource;
+import '../../../../core/router/app_router.dart';
 import '../../../../core/utils/image_fallbacks.dart';
+import '../../../../core/domain/entity/multimedia_item.dart';
 import '../../../../shared/widgets/cards_wrapper.dart';
 import '../../../../shared/widgets/shimmer_placeholder.dart';
 import '../../../../shared/widgets/thumbnail_error_placeholder.dart';
@@ -15,8 +19,6 @@ import '../tmdb_details_controller.dart';
 import 'package:skystream/l10n/generated/app_localizations.dart';
 
 import '../../../../shared/widgets/loading_indicator.dart';
-
-import 'package:skystream/core/services/notification_service.dart';
 
 import '../../../../shared/focus/app_focus.dart';
 
@@ -388,12 +390,72 @@ class _MovieSeasonsListState extends ConsumerState<MovieSeasonsList> {
                       // had, from a list that belongs to neither. Both are
                       // reached from the source cards at the top of the page
                       // now, and this says so.
-                      onTap: () {
-                        ref
-                            .read(notificationServiceProvider)
-                            .showInfo(
-                              AppLocalizations.of(context)!.selectSourceToPlay,
-                            );
+                    onTap: () {
+                        final selectedSeason = ref
+                            .read(
+                              tmdbDetailsControllerProvider(
+                                widget.movieId,
+                                source: widget.source,
+                              ),
+                            )
+                            .selectedSeason;
+                        final epNum =
+                            (ep['episode_number'] as num?)?.toInt() ??
+                            index + 1;
+                        final baseId =
+                            (widget.imdbId != null &&
+                                widget.imdbId!.startsWith('tt'))
+                            ? widget.imdbId!
+                            : 'tmdb:${widget.movieId}';
+                        final allEps = <Episode>[
+                          for (var i = 0; i < episodes.length; i++)
+                            Episode(
+                              name:
+                                  (episodes[i]['name'] as String?)?.trim() ??
+                                  'Episode ${i + 1}',
+                              url:
+                                  '$baseId:$selectedSeason:${(episodes[i]['episode_number'] as num?)?.toInt() ?? i + 1}',
+                              season: selectedSeason,
+                              episode:
+                                  (episodes[i]['episode_number'] as num?)
+                                      ?.toInt() ??
+                                  i + 1,
+                              description:
+                                  episodes[i]['overview'] as String? ?? '',
+                              posterUrl: AppImageFallbacks.tmdbStill(
+                                episodes[i]['still_path'] as String?,
+                                label:
+                                    (episodes[i]['name'] as String?) ??
+                                    'Episode',
+                              ),
+                            ),
+                        ];
+                        final tappedEpisode = allEps.firstWhere(
+                          (e) => e.episode == epNum,
+                          orElse: () => allEps.first,
+                        );
+                        PlayerRoute(
+                          $extra: PlayerRouteExtra(
+                            item: MultimediaItem(
+                              title: widget.title,
+                              url: baseId,
+                              posterUrl: widget.posterUrl ?? '',
+                              bannerUrl: widget.bannerUrl,
+                              description: widget.overview,
+                              contentType: MultimediaContentType.series,
+                              source: kAddonItemSource,
+                              addonUrl: BuiltInAddons.cinemetaUrl,
+                              addonType: 'series',
+                              tmdbId: widget.movieId > 0
+                                  ? widget.movieId
+                                  : null,
+                              imdbId: widget.imdbId,
+                              episodes: allEps,
+                            ),
+                            videoUrl: tappedEpisode.url,
+                            episode: tappedEpisode,
+                          ),
+                        ).push<void>(context);
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Container(
@@ -663,12 +725,72 @@ class _MovieSeasonsListState extends ConsumerState<MovieSeasonsList> {
                       // had, from a list that belongs to neither. Both are
                       // reached from the source cards at the top of the page
                       // now, and this says so.
-                      onTap: () {
-                        ref
-                            .read(notificationServiceProvider)
-                            .showInfo(
-                              AppLocalizations.of(context)!.selectSourceToPlay,
-                            );
+                    onTap: () {
+                        final selectedSeason = ref
+                            .read(
+                              tmdbDetailsControllerProvider(
+                                widget.movieId,
+                                source: widget.source,
+                              ),
+                            )
+                            .selectedSeason;
+                        final epNum =
+                            (ep['episode_number'] as num?)?.toInt() ??
+                            index + 1;
+                        final baseId =
+                            (widget.imdbId != null &&
+                                widget.imdbId!.startsWith('tt'))
+                            ? widget.imdbId!
+                            : 'tmdb:${widget.movieId}';
+                        final allEps = <Episode>[
+                          for (var i = 0; i < episodes.length; i++)
+                            Episode(
+                              name:
+                                  (episodes[i]['name'] as String?)?.trim() ??
+                                  'Episode ${i + 1}',
+                              url:
+                                  '$baseId:$selectedSeason:${(episodes[i]['episode_number'] as num?)?.toInt() ?? i + 1}',
+                              season: selectedSeason,
+                              episode:
+                                  (episodes[i]['episode_number'] as num?)
+                                      ?.toInt() ??
+                                  i + 1,
+                              description:
+                                  episodes[i]['overview'] as String? ?? '',
+                              posterUrl: AppImageFallbacks.tmdbStill(
+                                episodes[i]['still_path'] as String?,
+                                label:
+                                    (episodes[i]['name'] as String?) ??
+                                    'Episode',
+                              ),
+                            ),
+                        ];
+                        final tappedEpisode = allEps.firstWhere(
+                          (e) => e.episode == epNum,
+                          orElse: () => allEps.first,
+                        );
+                        PlayerRoute(
+                          $extra: PlayerRouteExtra(
+                            item: MultimediaItem(
+                              title: widget.title,
+                              url: baseId,
+                              posterUrl: widget.posterUrl ?? '',
+                              bannerUrl: widget.bannerUrl,
+                              description: widget.overview,
+                              contentType: MultimediaContentType.series,
+                              source: kAddonItemSource,
+                              addonUrl: BuiltInAddons.cinemetaUrl,
+                              addonType: 'series',
+                              tmdbId: widget.movieId > 0
+                                  ? widget.movieId
+                                  : null,
+                              imdbId: widget.imdbId,
+                              episodes: allEps,
+                            ),
+                            videoUrl: tappedEpisode.url,
+                            episode: tappedEpisode,
+                          ),
+                        ).push<void>(context);
                       },
                       borderRadius: BorderRadius.circular(8),
                       child: Container(

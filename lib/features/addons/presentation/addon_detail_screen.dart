@@ -936,7 +936,10 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
       nuvioRepositoryProvider.select((s) => s.activeScrapers.isNotEmpty),
     );
     if (addon == null &&
-        !(widget.addonUrl == BuiltInAddons.cinemetaUrl && hasInstantSources)) {
+        widget.addonUrl != BuiltInAddons.cinemetaUrl &&
+        meta.moviedbId == null &&
+        !meta.id.startsWith('tt') &&
+        !hasInstantSources) {
       return const SizedBox.shrink();
     }
     final target = addonPlayTarget(
@@ -1444,13 +1447,18 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
     if (!mounted) return;
     setState(() => _askingFor = null);
     if (links.isEmpty) {
-      await AddonSourcesSheet.open(
-        context,
-        item: meta.toMultimediaItem(addonUrl: own.manifestUrl),
-        request: request,
-        episode: video.toEpisode(),
-        playlist: meta.videos,
-      );
+      final item = meta
+          .toMultimediaItem(
+            addonUrl: widget.addonUrl ?? BuiltInAddons.cinemetaUrl,
+          )
+          .copyWith(episodes: [for (final v in meta.videos) v.toEpisode()]);
+      await PlayerRoute(
+        $extra: PlayerRouteExtra(
+          item: item,
+          videoUrl: video.id,
+          episode: video.toEpisode(),
+        ),
+      ).push<void>(context);
       return;
     }
     await playAddonLinks(

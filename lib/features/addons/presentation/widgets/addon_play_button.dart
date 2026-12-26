@@ -142,6 +142,21 @@ class _AddonPlayButtonState extends ConsumerState<AddonPlayButton> {
       personWaiting: true,
     );
     if (!mounted) return;
+    if (now.isEmpty && links.isEmpty) {
+      final item = widget.meta.toMultimediaItem(
+        addonUrl: widget.addonUrl ?? BuiltInAddons.cinemetaUrl,
+      );
+      setState(() => _launching = false);
+      await PlayerRoute(
+        $extra: PlayerRouteExtra(
+          item: item,
+          videoUrl: widget.target?.id ?? widget.meta.id,
+          episode: widget.target?.toEpisode(),
+        ),
+      ).push<void>(context);
+      if (mounted) _focus.requestFocus();
+      return;
+    }
     await playAddonLinks(
       context,
       ref,

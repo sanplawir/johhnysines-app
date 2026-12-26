@@ -586,6 +586,20 @@ const double kLostPictureShare = 0.3;
 /// [VideoHealth.absent].
 const int kMinPictureSample = 50;
 
+/// Whether the player is showing a black screen (clock/audio moving with zero
+/// displayed video frames) and should automatically recover or fail over.
+bool shouldRecoverBlackScreen({
+  required bool statsAvailable,
+  required bool hasAudioOrVideoActivity,
+  required Duration measuredFor,
+  required int displayed,
+  Duration threshold = const Duration(seconds: 5),
+}) =>
+    statsAvailable &&
+    hasAudioOrVideoActivity &&
+    measuredFor >= threshold &&
+    displayed <= 0;
+
 /// Reads one window of decoder counters.
 ///
 /// [displayed] and [lost] are the pictures shown and thrown away *over this

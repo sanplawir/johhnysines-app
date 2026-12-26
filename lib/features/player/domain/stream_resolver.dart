@@ -303,16 +303,22 @@ Future<ResolvedPlayback> resolvePlayback({
   final preloaded = preloadedStreams ?? const <StreamResult>[];
   // A Stremio item's links come from the add-on it came from (Stremio direct
   // play) - for an episode after the first too - never from a plugin, unless
-  // it came from a metadata-only built-in catalog such as Cinemeta.
+  // it came from a metadata-only built-in catalog such as Cinemeta or carries
+  // a TMDB/IMDb id that the bundled built-in sources can resolve directly.
   final addon = _addonOf(read, item);
   final provider = _resolveProvider(read, item);
+  final canResolveInstant =
+      item.addonUrl == BuiltInAddons.cinemetaUrl ||
+      item.tmdbId != null ||
+      item.imdbId != null ||
+      item.url.startsWith('tmdb:') ||
+      item.url.startsWith('tt') ||
+      (addon != null && !(addon.manifest?.hasResource('stream') ?? false));
   final useInstant =
       preloaded.isEmpty &&
       provider == null &&
       item.streamAddonUrl == null &&
-      (item.addonUrl == BuiltInAddons.cinemetaUrl ||
-          (addon != null &&
-              !(addon.manifest?.hasResource('stream') ?? false)));
+      canResolveInstant;
   if (provider == null && addon == null && preloaded.isEmpty && !useInstant) {
     throw const StreamResolutionException(StreamResolutionFailure.noProvider);
   }
@@ -327,7 +333,9 @@ Future<ResolvedPlayback> resolvePlayback({
   // answer comes ranked too, best first, as its Play button would play it.
   final handPicked = preloaded.isNotEmpty;
   final ranked =
-      handPicked || (addon?.manifest?.hasResource('stream') ?? false);
+      handPicked ||
+      useInstant ||
+      (addon?.manifest?.hasResource('stream') ?? false);
 
   List<StreamResult> raw;
   if (handPicked) {
@@ -341,16 +349,48 @@ Future<ResolvedPlayback> resolvePlayback({
       isCancelled: isCancelled,
     );
   } else if (addon != null) {
-    raw = await _addonStreams(read, addon, item, videoUrl);
+    try {
+      raw = await _addonStreams(read, addon, item, videoUrl);
+    } catch (_) {
+      raw = const <StreamResult>[];
+    }
+    if (raw.isEmpty && canResolveInstant) {
+      raw = await resolveInstantPlaybackStreams(
+        read: read,
+        item: item,
+        videoUrl: videoUrl,
+        onCandidates: onCandidates,
+        isCancelled: isCancelled,
+      );
+    }
   } else {
     try {
       raw = await provider!.loadStreams(videoUrl);
     } on ExtensionScreenEnded {
       throw const StreamResolutionException(StreamResolutionFailure.extensionScreen);
     } catch (e) {
-      throw StreamResolutionException(
-        StreamResolutionFailure.loadFailed,
-        detail: '$e',
+      if (canResolveInstant) {
+        raw = await resolveInstantPlaybackStreams(
+          read: read,
+          item: item,
+          videoUrl: videoUrl,
+          onCandidates: onCandidates,
+          isCancelled: isCancelled,
+        );
+      } else {
+        throw StreamResolutionException(
+          StreamResolutionFailure.loadFailed,
+          detail: '$e',
+        );
+      }
+    }
+    if (raw.isEmpty && canResolveInstant) {
+      raw = await resolveInstantPlaybackStreams(
+        read: read,
+        item: item,
+        videoUrl: videoUrl,
+        onCandidates: onCandidates,
+        isCancelled: isCancelled,
       );
     }
   }
@@ -570,7 +610,7 @@ int _savedStreamIndex(
       final exact = streams.indexWhere(
         (s) =>
             s.source.trim().toLowerCase() == preferred ||
-            (s.providerName?.trim().toLowerCase() == preferred),
+            s.providerName.trim().toLowerCase() == preferred,
       );
       if (exact != -1) return exact;
       final partial = streams.indexWhere(

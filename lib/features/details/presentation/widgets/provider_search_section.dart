@@ -145,19 +145,7 @@ class _ProviderSearchSectionState extends ConsumerState<ProviderSearchSection> {
 
     Widget content;
     if (plugins.isEmpty) {
-      content = Container(
-        height: ProviderSearchSection.railHeight,
-        alignment: Alignment.center,
-        padding: const EdgeInsets.all(LayoutConstants.spacingMd),
-        child: Text(
-          AppLocalizations.of(context)!.noPluginsInstalled,
-          textAlign: TextAlign.center,
-          style: TextStyle(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-            fontSize: 14,
-          ),
-        ),
-      );
+      return const SizedBox.shrink();
     } else {
       content = searchAsync.when(
         data: (state) {

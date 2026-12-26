@@ -1593,9 +1593,12 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _sample = null;
     _handedToEngine = false;
     // The picture stays through a same-source reopen that asks for it, when
-    // one is up; set before the frame flag goes, so the lock - which belongs
-    // to the picture - stays with it.
-    final keep = keepPicture && _pictureUp;
+    // one is up; disabled on Android where the packaged VLC runtime lacks
+    // VlcSurfaceHandover (keepPicture leaves a black surface on reopen).
+    final keep =
+        keepPicture &&
+        _pictureUp &&
+        defaultTargetPlatform != TargetPlatform.android;
     _setKeptPicture(keep);
     _setSawFrames(false);
     // Seeded with the start position rather than zero: the first value after
@@ -3241,6 +3244,57 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _reportSmoothness(stats, baseline);
 
     final lost = stats.lostPictures - baseline.lost;
+    final displayedDelta = stats.displayedPictures - baseline.displayed;
+    final audioOrVideoActivity =
+        _controller.value.videoSize != null ||
+        stats.decodedAudio > 0 ||
+        stats.decodedVideo > 0;
+    if (shouldRecoverBlackScreen(
+      statsAvailable: stats.isAvailable,
+      hasAudioOrVideoActivity: audioOrVideoActivity,
+      measuredFor: _videoWindow,
+      displayed: displayedDelta,
+    )) {
+      _videoBaseline = null;
+      _videoWindow = Duration.zero;
+      if (shouldRetryInSoftware(
+        platform: defaultTargetPlatform,
+        hardwareDecoding:
+            (_read(playerSettingsProvider).asData?.value ??
+                    const PlayerSettings())
+                .hardwareDecoding,
+        alreadySoftware: _softwareRetry,
+        lostInWindow: lost,
+      )) {
+        _retryInSoftware(keepPicture: false);
+        return;
+      }
+      if (defaultTargetPlatform == TargetPlatform.android &&
+          _controller.value.videoSize == null &&
+          _remountedFor != _generation) {
+        _remountedFor = _generation;
+        _setKeptPicture(false);
+        _setSawFrames(false);
+        _setStatus('Resetting video surface…');
+        setState(() => _playerMount += 1);
+        unawaited(
+          _openAttempt(
+            _attemptIndex,
+            startAt: _reopenTarget(),
+            reason: 'surface-remount',
+            keepPicture: false,
+          ),
+        );
+        return;
+      }
+      _onFailure(
+        FailureSign.noPicture,
+        _l10n?.playerReasonSourceNeverStarted ??
+            'No video picture — trying next source',
+      );
+      return;
+    }
+
     final health = videoHealthFor(
       statsAvailable: stats.isAvailable,
       // Track info, not the vout, so this stays true for the very failure
@@ -3248,7 +3302,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       // screen. False only for genuinely audio-only media.
       hasVideoTrack: _controller.value.videoSize != null,
       measuredFor: _videoWindow,
-      displayed: stats.displayedPictures - baseline.displayed,
+      displayed: displayedDelta,
       lost: lost,
     );
     if (health == VideoHealth.ok) return;
@@ -3273,7 +3327,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
           alreadySoftware: _softwareRetry,
           lostInWindow: lost,
         )) {
-          _retryInSoftware();
+          _retryInSoftware(keepPicture: false);
           return;
         }
         // Nothing has reached the screen for a whole window while the clock
@@ -3326,7 +3380,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
   /// a CPU can manage (spec 1.6): what MediaCodec dying mid-play gets instead
   /// of the same codec again and then a failover. Software for the rest of
   /// the screen's life; a second failure goes the ordinary way.
-  void _retryInSoftware() {
+  void _retryInSoftware({bool keepPicture = false}) {
     _softwareRetry = true;
     final cap = softwareRetryCap(
       tier:
@@ -3342,12 +3396,17 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       _qualityPick = cap;
       _publishPanelData();
     }
+    if (!keepPicture) {
+      _setKeptPicture(false);
+      _setSawFrames(false);
+      _setStatus('Switching to software decoder…');
+    }
     unawaited(
       _openAttempt(
         _attemptIndex,
         startAt: _reopenTarget(),
         reason: 'software',
-        keepPicture: true,
+        keepPicture: keepPicture,
       ),
     );
   }
@@ -5551,7 +5610,8 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
             Offstage(
               offstage:
                   PlayerDiagnostics.suppressVideoSurface ||
-                  _stage != _Stage.playing,
+                  (defaultTargetPlatform != TargetPlatform.android &&
+                      _stage != _Stage.playing),
               child: VlcPlayer(
                 key: ValueKey<int>(_playerMount),
                 controller: _controller,

@@ -5,6 +5,7 @@ import 'package:flutter_svg/flutter_svg.dart';
 
 import '../../../../shared/widgets/thumbnail_error_placeholder.dart';
 import '../../../../core/models/tmdb_details.dart';
+import '../../../../core/services/instant_playback_service.dart';
 import '../../../../core/storage/history_repository.dart';
 import 'provider_search_section.dart';
 
@@ -300,6 +301,20 @@ class TmdbDetailsDesktopHero extends ConsumerWidget {
                         ),
                       ),
                       const SizedBox(height: kDetailsGroupGap),
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 12,
+                        children: [
+                          FilledButton.icon(
+                            onPressed: () => openTmdbInstantPlay(context, data),
+                            icon: const Icon(Icons.play_arrow_rounded),
+                            label: Text(
+                              isMovie ? 'Play Now' : 'Play S1 E1',
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 16),
                       ProviderSearchSection(
                         query: title,
                         compact: true,

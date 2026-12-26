@@ -5,6 +5,7 @@ import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/models/tmdb_details.dart';
+import '../../../core/services/instant_playback_service.dart';
 
 import 'package:intl/intl.dart';
 
@@ -594,6 +595,17 @@ class _TmdbMovieDetailsScreenState
                 // desktop hero uses: SkyStream providers, then Nuvio. One
                 // spacing unit above, between and below, so neither card
                 // reads as the page's primary action.
+                // Primary 1-click instant playback action backed by bundled
+                // built-in sources. Optional plugins/add-ons stay secondary below.
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () => openTmdbInstantPlay(context, data),
+                    icon: const Icon(Icons.play_arrow_rounded),
+                    label: Text(isMovie ? 'Play Now' : 'Play S1 E1'),
+                  ),
+                ),
+                const SizedBox(height: LayoutConstants.spacingMd),
                 ProviderSearchSection(
                   query: title,
                   parentMediaType: isMovie ? 'movie' : 'tv',

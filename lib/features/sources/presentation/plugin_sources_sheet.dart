@@ -559,10 +559,12 @@ class _PluginSourcesSheetState extends ConsumerState<PluginSourcesSheet> {
     await ref.read(playerSettingsProvider.future);
     if (!mounted) return;
 
+    final rootContext = Navigator.of(context, rootNavigator: true).context;
     Navigator.of(context).pop();
+    if (!rootContext.mounted) return;
     unawaited(
       launcher.playResolved(
-        context,
+        rootContext,
         item: item,
         videoUrl: videoUrl,
         episode: episode,

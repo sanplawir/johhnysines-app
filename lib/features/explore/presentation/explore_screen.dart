@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/config/tmdb_config.dart';
+import '../../../core/services/instant_playback_service.dart';
 import '../../settings/presentation/widgets/settings_dialogs.dart';
 import '../../../shared/widgets/cards_wrapper.dart';
 import '../../../shared/widgets/no_scrollbar_behavior.dart';
@@ -400,14 +401,9 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
     final l10n = AppLocalizations.of(context)!;
 
     if (TmdbConfig.apiKey.isEmpty) {
-      return _buildNeedsKeyOrErrorState(
-        context,
-        icon: Icons.vpn_key_rounded,
-        title: 'TMDB API key needed',
-        subtitle:
-            'TMDB is used to discover movies and series on Explore. '
-            'Please configure a free TMDB API key in Settings or Nuvio plugins.',
-        showApiKeyButton: true,
+      return _ExploreBuiltInCatalogView(
+        scrollController: _scrollController,
+        onAddTmdbKey: () => showTmdbApiKeyDialog(context, ref),
       );
     }
 
@@ -819,6 +815,149 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
           ),
         ),
       ],
+    );
+  }
+}
+
+final _builtInExploreCatalogProvider =
+    FutureProvider<Map<String, List<MultimediaItem>>>((ref) {
+      return fetchBuiltInExploreCatalog(ref);
+    });
+
+/// Self-contained Explore view backed by built-in Cinemeta catalogs so users
+/// can browse and stream right after install even without a TMDB API key.
+class _ExploreBuiltInCatalogView extends ConsumerWidget {
+  const _ExploreBuiltInCatalogView({
+    required this.scrollController,
+    required this.onAddTmdbKey,
+  });
+
+  final ScrollController scrollController;
+  final VoidCallback onAddTmdbKey;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final catalogAsync = ref.watch(_builtInExploreCatalogProvider);
+    final isDesktop = context.isDesktop;
+    final topPad = isDesktop
+        ? LayoutConstants.spacingMd
+        : (MediaQuery.paddingOf(context).top + kToolbarHeight + 8);
+
+    return RefreshIndicator(
+      onRefresh: () async {
+        ref.invalidate(_builtInExploreCatalogProvider);
+        await ref.read(_builtInExploreCatalogProvider.future);
+      },
+      child: catalogAsync.when(
+        loading: () => ListView(
+          controller: scrollController,
+          padding: EdgeInsets.only(top: topPad, bottom: 96),
+          children: const [
+            Padding(
+              padding: EdgeInsets.symmetric(vertical: 48),
+              child: Center(child: CircularProgressIndicator()),
+            ),
+          ],
+        ),
+        error: (err, _) => ListView(
+          controller: scrollController,
+          padding: EdgeInsets.fromLTRB(24, topPad + 32, 24, 96),
+          children: [
+            Icon(
+              Icons.cloud_off_rounded,
+              size: 64,
+              color: Theme.of(context).colorScheme.error,
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Could not load Explore catalog right now.',
+              textAlign: TextAlign.center,
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 12,
+              runSpacing: 12,
+              alignment: WrapAlignment.center,
+              children: [
+                FilledButton.icon(
+                  onPressed: () =>
+                      ref.invalidate(_builtInExploreCatalogProvider),
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Retry'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: onAddTmdbKey,
+                  icon: const Icon(Icons.vpn_key_rounded),
+                  label: const Text('Add TMDB Key (Optional)'),
+                ),
+              ],
+            ),
+          ],
+        ),
+        data: (sections) {
+          if (sections.isEmpty) {
+            return ListView(
+              controller: scrollController,
+              padding: EdgeInsets.fromLTRB(24, topPad + 32, 24, 96),
+              children: [
+                Text(
+                  'No titles returned yet. Pull to refresh or retry.',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 16),
+                Center(
+                  child: FilledButton.icon(
+                    onPressed: () =>
+                        ref.invalidate(_builtInExploreCatalogProvider),
+                    icon: const Icon(Icons.refresh_rounded),
+                    label: const Text('Retry'),
+                  ),
+                ),
+              ],
+            );
+          }
+          return CustomScrollView(
+            controller: scrollController,
+            slivers: [
+              SliverToBoxAdapter(child: SizedBox(height: topPad)),
+              for (final entry in sections.entries)
+                SliverToBoxAdapter(
+                  child: MediaHorizontalList(
+                    title: entry.key,
+                    mediaList: entry.value,
+                    category: ViewAllCategory.popularMovies,
+                    heroTagPrefix: 'builtin_explore_${entry.key}',
+                    showViewAll: false,
+                    onTap: (item) => openItemPrimaryAction(context, item),
+                    onLongPress: (item) => openItemDetails(context, item),
+                  ),
+                ),
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 24, 24, 16),
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: onAddTmdbKey,
+                      icon: const Icon(Icons.tune_rounded, size: 18),
+                      label: const Text(
+                        'Optional: Connect TMDB API key for extra filters',
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.only(
+                  bottom: LayoutConstants.shellBottomContentPadding(context),
+                ),
+              ),
+            ],
+          );
+        },
+      ),
     );
   }
 }

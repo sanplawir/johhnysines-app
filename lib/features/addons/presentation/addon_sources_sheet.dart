@@ -301,8 +301,9 @@ class _AddonSourcesSheetState extends ConsumerState<AddonSourcesSheet> {
       return;
     }
 
+    final rootContext = Navigator.of(context, rootNavigator: true).context;
     final played = await playAddonLinks(
-      context,
+      rootContext,
       ref,
       item: widget.item,
       request: widget.request,
