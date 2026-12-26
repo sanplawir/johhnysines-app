@@ -142,7 +142,6 @@ class PlayerSettings {
   final String preferredAudioLanguage;
 
   final bool hardwareDecoding;
-  final bool tvCompatibilitySurface;
   final String?
   preferredPlayer; // null = internal, 'vlc' / 'mpv' etc. = external
 
@@ -230,7 +229,6 @@ class PlayerSettings {
     this.subtitleDefault = SubtitleDefault.auto,
     this.preferredAudioLanguage = '',
     this.hardwareDecoding = true,
-    this.tvCompatibilitySurface = false,
     this.preferredPlayer,
     this.wifiQuality = kDefaultWifiQuality,
     this.mobileQuality = QualityPreference.q1080,
@@ -273,7 +271,6 @@ class PlayerSettings {
     SubtitleDefault? subtitleDefault,
     String? preferredAudioLanguage,
     bool? hardwareDecoding,
-    bool? tvCompatibilitySurface,
     String? preferredPlayer,
     bool clearPreferredPlayer = false,
     QualityPreference? wifiQuality,
@@ -320,8 +317,6 @@ class PlayerSettings {
       preferredAudioLanguage:
           preferredAudioLanguage ?? this.preferredAudioLanguage,
       hardwareDecoding: hardwareDecoding ?? this.hardwareDecoding,
-      tvCompatibilitySurface:
-          tvCompatibilitySurface ?? this.tvCompatibilitySurface,
       preferredPlayer: clearPreferredPlayer
           ? null
           : (preferredPlayer ?? this.preferredPlayer),
@@ -478,12 +473,6 @@ class PlayerSettingsNotifier extends _$PlayerSettingsNotifier {
     final hwDec =
         storage.getPlayerSetting<bool>('player_hw_dec', defaultValue: true) ??
         true;
-    final tvCompatSurface =
-        storage.getPlayerSetting<bool>(
-          'player_tv_compat_surface',
-          defaultValue: false,
-        ) ??
-        false;
     final wifiQ = _parseQuality(
       storage.getPlayerSetting<String>('player_wifi_quality'),
       kDefaultWifiQuality,
@@ -573,7 +562,6 @@ class PlayerSettingsNotifier extends _$PlayerSettingsNotifier {
       subtitleDefault: subtitleDefault,
       preferredAudioLanguage: preferredAudioLanguage,
       hardwareDecoding: hwDec,
-      tvCompatibilitySurface: tvCompatSurface,
       preferredPlayer: prefPlayer,
       wifiQuality: wifiQ,
       mobileQuality: mobileQ,
@@ -699,11 +687,6 @@ class PlayerSettingsNotifier extends _$PlayerSettingsNotifier {
   Future<void> setHardwareDecoding(bool val) async {
     await _repository.setPlayerSetting('player_hw_dec', val);
     _update((PlayerSettings c) => c.copyWith(hardwareDecoding: val));
-  }
-
-  Future<void> setTvCompatibilitySurface(bool val) async {
-    await _repository.setPlayerSetting('player_tv_compat_surface', val);
-    _update((PlayerSettings c) => c.copyWith(tvCompatibilitySurface: val));
   }
 
   /// Picks a read-ahead size, or Auto with null.

@@ -11,8 +11,10 @@ import 'package:skystream/core/services/app_update_service.dart';
 import 'package:skystream/core/utils/stream_quality_sorter.dart';
 import 'package:skystream/features/player/domain/network_buffer.dart';
 import 'package:skystream/features/player/domain/stream_resolver.dart';
+import 'package:skystream/features/player/presentation/player_debug_flags.dart';
 import 'package:skystream/features/player/presentation/vlc/panel/player_sources_tab.dart';
 import 'package:skystream/l10n/generated/app_localizations.dart';
+import 'package:vlc_player/vlc_player.dart';
 
 class _StubAdapter implements HttpClientAdapter {
   _StubAdapter(this.handler);
@@ -245,6 +247,11 @@ void main() {
       );
       expect(plan.ringMb, isNotNull);
       expect(plan.ringMb!, lessThanOrEqualTo(48));
+    });
+
+    test('Android keeps platformView renderer for hardware MediaCodec support', () {
+      expect(playerAndroidRenderer, VlcAndroidRenderer.platformView);
+      expect(VlcPlayerConfig.defaultAndroidRenderer, VlcAndroidRenderer.platformView);
     });
   });
 }

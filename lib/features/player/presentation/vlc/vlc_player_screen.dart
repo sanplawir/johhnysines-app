@@ -5517,16 +5517,6 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _form = playerFormFactorOf(profile);
     final canRotate = playerCanRotate(profile);
     final isTv = _form == PlayerFormFactor.tv;
-    final tvCompatSurface = ref.watch(
-      playerSettingsProvider.select(
-        (s) => s.asData?.value.tvCompatibilitySurface ?? false,
-      ),
-    );
-    final resolvedAndroidRenderer = kPlayerDebugPlatformView
-        ? VlcAndroidRenderer.platformView
-        : (isTv && !tvCompatSurface)
-            ? VlcAndroidRenderer.texture
-            : playerAndroidRenderer;
 
     return PopScope(
       // One guarded path for Back: dismiss what the screen has open, and only
@@ -5567,7 +5557,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
                 controller: _controller,
                 fit: _fit,
                 darwinRenderer: playerDarwinRenderer,
-                androidRenderer: resolvedAndroidRenderer,
+                androidRenderer: playerAndroidRenderer,
                 backgroundColor: playerBackdropColor,
               ),
             ),
