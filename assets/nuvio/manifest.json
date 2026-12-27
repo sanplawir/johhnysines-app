@@ -1,351 +1,54 @@
 {
-    "name":  "Yoru\u0027s Repo",
-    "version":  "1.0.0",
-    "scrapers":  [
-                     {
-                         "id":  "4khdhub",
-                         "name":  "4KHDHub",
-                         "description":  "4KHDHub direct links",
-                         "version":  "1.0.2",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/4khdhub.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mkv"
-                                     ],
-                         "logo":  "https://www.google.com/s2/favicons?domain=4khdhub.click\u0026sz=128",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "uhdmovies",
-                         "name":  "UHDMovies",
-                         "description":  "UHD Movies streaming with multiple resolution",
-                         "version":  "1.2.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/uhdmovies.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mkv"
-                                     ],
-                         "logo":  "https://www.google.com/s2/favicons?domain=uhdmovies.pink\u0026sz=128",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "moviesmod",
-                         "name":  "MoviesMod",
-                         "description":  "Movie and TV show streams from MoviesMod with multiple quality options",
-                         "version":  "1.0.1",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/moviesmod.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mkv"
-                                     ],
-                         "logo":  "https://www.google.com/s2/favicons?domain=moviesmod.farm\u0026sz=128",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "dahmermovies",
-                         "name":  "DahmerMovies",
-                         "description":  "Dahmer Movies streaming service. Can be slow at times to fetch and stream. Only use if needed.",
-                         "version":  "1.0.2",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/dahmermovies.js",
-                         "enabled":  true,
-                         "hasSettings":  true,
-                         "formats":  [
-                                         "mkv"
-                                     ],
-                         "logo":  "https://image.similarpng.com/file/similarpng/very-thumbnail/2021/05/Letter-D-logo-design-template-with-geometric-shape-style-on-transparent-background-PNG.png",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "streamflix",
-                         "name":  "StreamFlix",
-                         "description":  "Direct links via StreamFlix API",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/streamflix.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mkv"
-                                     ],
-                         "logo":  "https://streamflix.app/assets/images/logo-text-148x72.png",
-                         "contentLanguage":  [
-                                                 "en",
-                                                 "hin"
-                                             ]
-                     },
-                     {
-                         "id":  "moviebox",
-                         "name":  "MovieBox",
-                         "description":  "MovieBox streaming with multiple language support (DASH + MP4)",
-                         "version":  "1.1.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/moviebox.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mp4",
-                                         "mpd"
-                                     ],
-                         "logo":  "https://moviebox.ph/favicon.ico",
-                         "contentLanguage":  [
-                                                 "en",
-                                                 "hin",
-                                                 "tam",
-                                                 "tel"
-                                             ]
-                     },
-                     {
-                         "id":  "vixsrc",
-                         "name":  "Vixsrc",
-                         "description":  "Vixsrc M3U8 streaming with auto quality selection",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/vixsrc.js",
-                         "enabled":  true,
-                         "logo":  "https://vixsrc.to/favicon.ico",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "yflix",
-                         "name":  "YFlix",
-                         "description":  "YFlix streaming",
-                         "version":  "1.1.2",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/yflix.js",
-                         "enabled":  true,
-                         "limited":  true,
-                         "formats":  [
-                                         "m3u8",
-                                         "mp4"
-                                     ],
-                         "logo":  "https://yflix.to/assets/uploads/2f505f3de3c99889c1a72557f3e3714fc0c457b0.png",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "vidlink",
-                         "name":  "Vidlink",
-                         "description":  "Vidlink streaming with encrypted TMDB ID support for movies and TV shows",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/vidlink.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "m3u8",
-                                         "mp4"
-                                     ],
-                         "logo":  "https://vidlink.pro/favicon.ico",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "vidnest",
-                         "name":  "Vidnest",
-                         "description":  "Vidnest streaming with encrypted AES-GCM sources",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/vidnest.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mp4",
-                                         "m3u8"
-                                     ],
-                         "logo":  "https://vidnest.fun/favicon.ico",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "cinevibe",
-                         "name":  "Cinevibe",
-                         "description":  "Cinevibe (Movies)",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie"
-                                            ],
-                         "filename":  "providers/cinevibe.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mp4",
-                                         "m3u8"
-                                     ],
-                         "logo":  "https://www.google.com/s2/favicons?domain=cinevibe.online\u0026sz=128",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "cinemacity",
-                         "name":  "CinemaCity",
-                         "description":  "CinemaCity (Multi-Language)",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/cinemacity.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mp4"
-                                     ],
-                         "logo":  "https://www.google.com/s2/favicons?domain=cinema-city.pl\u0026sz=128",
-                         "contentLanguage":  [
-                                                 "en",
-                                                 "hi",
-                                                 "ta",
-                                                 "te",
-                                                 "id",
-                                                 "pl",
-                                                 "ar"
-                                             ]
-                     },
-                     {
-                         "id":  "castle",
-                         "name":  "Castle",
-                         "description":  "Multi Lang provider",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/castle.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "mp4",
-                                         "m3u8"
-                                     ],
-                         "logo":  "https://static.hbayy.com/simple-blog-13/prod/_nuxt/big-logo.DESZ4mBj.png",
-                         "contentLanguage":  [
-                                                 "en",
-                                                 "hi",
-                                                 "ta",
-                                                 "te",
-                                                 "ml",
-                                                 "kn"
-                                             ]
-                     },
-                     {
-                         "id":  "showbox",
-                         "name":  "ShowBox",
-                         "description":  "ShowBox streaming with multiple quality options and versions",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/showbox.js",
-                         "enabled":  true,
-                         "hasSettings":  true,
-                         "formats":  [
-                                         "mp4",
-                                         "mkv"
-                                     ],
-                         "logo":  "https://raw.githubusercontent.com/tapframe/nuvio-providers/main/Assets/Logo-2.png",
-                         "contentLanguage":  [
-                                                 "en"
-                                             ]
-                     },
-                     {
-                         "id":  "allmovieland",
-                         "name":  "AllMovieLand",
-                         "description":  "AllMovieLand streaming provider with multi-language support",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/allmovieland.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "m3u8"
-                                     ],
-                         "logo":  "https://www.google.com/s2/favicons?domain=allmovieland.one\u0026sz=128",
-                         "contentLanguage":  [
-                                                 "en",
-                                                 "hi",
-                                                 "ta",
-                                                 "te"
-                                             ]
-                     },
-                     {
-                         "id":  "dooflix",
-                         "name":  "DooFlix",
-                         "description":  "Fast streaming provider with direct TMDB integration",
-                         "version":  "1.0.0",
-                         "author":  "Nuvio Team",
-                         "supportedTypes":  [
-                                                "movie",
-                                                "tv"
-                                            ],
-                         "filename":  "providers/dooflix.js",
-                         "enabled":  true,
-                         "formats":  [
-                                         "m3u8"
-                                     ],
-                         "logo":  "https://www.google.com/s2/favicons?domain=dooflix.org\u0026sz=128",
-                         "contentLanguage":  [
-                                                 "en",
-                                                 "hi"
-                                             ]
-                     }
-                 ]
+  "name": "JohhnySines Direct",
+  "version": "1.6.0",
+  "scrapers": [
+    {
+      "id": "vidrock",
+      "name": "Direct HD",
+      "description": "Fast direct HLS/MP4 streaming with original audio.",
+      "version": "1.6.0",
+      "author": "JohhnySines",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "providers/vidrock.js",
+      "enabled": true,
+      "formats": ["m3u8", "mp4"],
+      "contentLanguage": ["en"]
+    },
+    {
+      "id": "purstream",
+      "name": "Direct Fast",
+      "description": "Low-latency direct HLS/MP4 backup streams.",
+      "version": "1.6.0",
+      "author": "JohhnySines",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "providers/purstream.js",
+      "enabled": true,
+      "formats": ["m3u8", "mp4"],
+      "contentLanguage": ["en", "fr"]
+    },
+    {
+      "id": "vidrock_multi",
+      "name": "Direct Multi",
+      "description": "Multi-CDN direct HLS/MP4 backup streams.",
+      "version": "1.6.0",
+      "author": "JohhnySines",
+      "supportedTypes": ["movie", "tv"],
+      "filename": "providers/vidrock_multi.js",
+      "enabled": true,
+      "formats": ["m3u8", "mp4"],
+      "contentLanguage": ["en"]
+    },
+    {
+      "id": "dahmer_direct",
+      "name": "Direct Cinema",
+      "description": "Direct MP4/MKV movie streams.",
+      "version": "1.6.0",
+      "author": "JohhnySines",
+      "supportedTypes": ["movie"],
+      "filename": "providers/dahmer_direct.js",
+      "enabled": true,
+      "formats": ["mp4", "mkv"],
+      "contentLanguage": ["en"]
+    }
+  ]
 }

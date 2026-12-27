@@ -388,6 +388,13 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
   /// Counts the seconds of the check the links wait on, while it's tried.
   Timer? _checkTick;
 
+  /// Smooth loading progress bar state shown in [PlayerStartupView] until the
+  /// first video frame renders so users know playback is actively loading.
+  double _loadProgress = 0.08;
+  String _loadStageLabel = 'Connecting to stream…';
+  bool _manualSourceListVisible = false;
+  Timer? _smoothProgressTimer;
+
   /// The episode currently playing. Mutable because advancing swaps media on
   /// this same State rather than pushing a new route.
   Episode? _episode;
@@ -1262,6 +1269,10 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     // and an episode advance resolves different media, and either one showing
     // the previous attempt list is worse than showing nothing.
     _forgetSources();
+    _manualSourceListVisible = false;
+    _loadProgress = 0.08;
+    _loadStageLabel = 'Connecting to stream…';
+    _startSmoothProgressTimer();
     _publishPanelData();
     _setFailReason(null);
     _awaitingFirstOpen = true;
@@ -1314,6 +1325,8 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         isCancelled: () => _disposed,
         onCandidates: (streams) => _onCandidates(generation, streams),
         onProbe: (index, outcome) => _onProbe(generation, index, outcome),
+        onInstantProgress: (progress, label) =>
+            _setLoadProgress(progress, label),
         pick: pick.future,
         abandon: abandon.future,
       );
@@ -1601,6 +1614,10 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         defaultTargetPlatform != TargetPlatform.android;
     _setKeptPicture(keep);
     _setSawFrames(false);
+    if (!keep) {
+      _setLoadProgress(0.65, 'Buffering video…');
+      _startSmoothProgressTimer();
+    }
     // Seeded with the start position rather than zero: the first value after
     // setMedia still carries the previous media's numbers, and treating that
     // as movement would both hide a stall and sample the wrong position.
@@ -4287,6 +4304,13 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _syncPlayingState(value);
     _syncOrientation(value);
     _qoeObserve(value);
+    if (!_sawFrames && _handedToEngine && _stage != _Stage.failed) {
+      final bp = value.bufferingProgress;
+      if (bp != null && bp >= 0) {
+        final mapped = (0.68 + bp.clamp(0.0, 1.0) * 0.28).clamp(0.68, 0.96);
+        _setLoadProgress(mapped, 'Buffering video…');
+      }
+    }
     // Ahead of every early return below: a subtitle the media selected for
     // itself is just as on during a stall, an error or the end of the file,
     // and the window this closes has to close on the same tick whatever the
@@ -4662,11 +4686,58 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     if (!value && !_keptPicture) _clearLock();
     if (_sawFrames == value) return;
     _sawFrames = value;
+    if (value) {
+      _stopSmoothProgressTimer();
+      _loadProgress = 1.0;
+    }
     if (value && !_disposed) {
       _recordSeriesWorkingSource();
       _scheduleNextEpisodePrefetch();
     }
     if (mounted && !_disposed) setState(() {});
+  }
+
+  void _setLoadProgress(double progress, [String? label]) {
+    if (_disposed || !mounted || _pictureUp) return;
+    final clamped = progress.clamp(0.0, 0.98);
+    final nextProgress = clamped > _loadProgress ? clamped : _loadProgress;
+    final nextLabel = label ?? _loadStageLabel;
+    if (nextProgress == _loadProgress && nextLabel == _loadStageLabel) return;
+    setState(() {
+      _loadProgress = nextProgress;
+      _loadStageLabel = nextLabel;
+    });
+  }
+
+  void _startSmoothProgressTimer() {
+    _smoothProgressTimer?.cancel();
+    _smoothProgressTimer = Timer.periodic(
+      const Duration(milliseconds: 300),
+      (_) {
+        if (_disposed || !mounted || _pictureUp || _stage == _Stage.failed) {
+          _stopSmoothProgressTimer();
+          return;
+        }
+        double step;
+        if (_loadProgress < 0.42) {
+          step = 0.02;
+        } else if (_loadProgress < 0.62) {
+          step = 0.015;
+        } else if (_loadProgress < 0.92) {
+          step = 0.012;
+        } else {
+          return;
+        }
+        setState(() {
+          _loadProgress = (_loadProgress + step).clamp(0.0, 0.92);
+        });
+      },
+    );
+  }
+
+  void _stopSmoothProgressTimer() {
+    _smoothProgressTimer?.cancel();
+    _smoothProgressTimer = null;
   }
 
   /// Schedules silent next-episode prefetching based on device tier so
@@ -5078,6 +5149,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
 
   void _fail(String message) {
     if (_disposed) return;
+    _stopSmoothProgressTimer();
     _qoe.error(message);
     // Nothing is opening any more, so nothing has a first frame to be late for.
     _firstFrame = null;
@@ -5433,6 +5505,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _flushProgress();
     _tracker?.finish();
     _disposed = true;
+    _stopSmoothProgressTimer();
     _prefetchTimer?.cancel();
     _torrentPoll?.cancel();
     _waitAwake?.cancel();
@@ -5995,6 +6068,14 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       ],
       currentIndex: current,
       failed: failed,
+      cleanMode:
+          !_manualSourceListVisible &&
+          widget.item.source == kAddonItemSource &&
+          widget.item.streamAddonUrl == null &&
+          (widget.preloadedStreams == null || widget.preloadedStreams!.isEmpty),
+      loadingProgress: _loadProgress,
+      loadingStageLabel: _loadStageLabel,
+      onToggleSourceList: () => setState(() => _manualSourceListVisible = true),
       onPick: _pickFromStartup,
       onBack: _handleBack,
       onRetry: _retry,

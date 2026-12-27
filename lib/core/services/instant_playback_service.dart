@@ -234,6 +234,20 @@ int instantStreamPriorityScore(StreamResult s, {bool preferSafeCodecs = false}) 
     r'\b(dolby\s*vision|dovi|dv|hdr10\+?|hdr)\b',
     caseSensitive: false,
   ).hasMatch('$lowerLabel $lowerUrl');
+  final isRegionalDub = RegExp(
+    r'(tel_|tam_|hin_|mal_|\btelugu\b|\btamil\b|\bhindi\b|\bmalayalam\b|\bkannada\b|\bbengali\b|french-only)',
+    caseSensitive: false,
+  ).hasMatch('$lowerLabel $lowerUrl');
+  final isFrenchOnly =
+      RegExp(r'\bvf\b', caseSensitive: false).hasMatch(lowerLabel) &&
+      !RegExp(
+        r'(dual|vostfr|original|english|\ben\b)',
+        caseSensitive: false,
+      ).hasMatch(lowerLabel);
+  final isOriginalOrDual = RegExp(
+    r'(original\s*audio|dual-audio|\benglish\b)',
+    caseSensitive: false,
+  ).hasMatch(lowerLabel);
   final is4k = RegExp(
     r'\b(4k|2160p?|uhd)\b',
     caseSensitive: false,
@@ -246,6 +260,10 @@ int instantStreamPriorityScore(StreamResult s, {bool preferSafeCodecs = false}) 
     r'\b(720p?|hd)\b',
     caseSensitive: false,
   ).hasMatch('$lowerLabel $lowerUrl');
+
+  if (isRegionalDub) score -= 350;
+  if (isFrenchOnly) score -= 220;
+  if (isOriginalOrDual) score += 40;
 
   if (preferSafeCodecs) {
     if (is1080) {
@@ -289,22 +307,26 @@ List<StreamResult> _rankInstantStreams(
   return <StreamResult>[...sortedDirect, ...torrents];
 }
 
-/// Resolves playable streams for zero-setup 1-click titles by racing built-in
-/// direct-HTTP Nuvio scrapers first and also including any enabled Stremio
-/// stream add-ons (such as Torrentio) in parallel.
+/// Resolves playable streams for zero-setup 1-click titles by running ONLY the
+/// bundled, verified direct-HTTP providers first (never mixing Torrentio or
+/// third-party add-ons into default 1-click playback). Each arriving direct
+/// stream can be immediately verified with [probeReachable] so dead 404/429/HTML
+/// links are dropped before playback begins.
 ///
-/// Emits incremental snapshots through [onCandidates] and returns early as
-/// soon as healthy direct-HTTP candidates arrive so playback starts smoothly
-/// without waiting on slow scrapers or P2P torrents.
+/// Only if the built-in direct providers return zero playable streams does it
+/// fall back to enabled Stremio stream add-ons.
 Future<List<StreamResult>> resolveInstantPlaybackStreams({
   required ProviderReader read,
   required MultimediaItem item,
   required String videoUrl,
   void Function(List<StreamResult> streams)? onCandidates,
+  void Function(double progress, String label)? onProgress,
+  Future<bool> Function(StreamResult stream)? probeReachable,
   bool Function()? isCancelled,
 }) async {
-  // Ensure built-in Nuvio scrapers are seeded if user taps Play immediately on
-  // cold first install.
+  onProgress?.call(0.15, 'Connecting to stream…');
+  // Ensure built-in direct providers are seeded if user taps Play immediately
+  // on cold first install.
   try {
     await read(nuvioRepositoryProvider.notifier)
         .ensureBuiltInSeeded()
@@ -337,52 +359,59 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
   if (isCancelled?.call() ?? false) return const <StreamResult>[];
 
   final nuvioTargetId = tmdbId ?? imdbId ?? item.url;
-  final addonRepoState = read(addonRepositoryProvider);
-  final streamAddons = AddonStreamService.streamProvidersOf(
-    addonRepoState.enabled,
-  );
+  final nuvioService = read<NuvioStreamService>(nuvioStreamServiceProvider);
 
-  final directLinks = <StreamResult>[];
+  final verifiedDirect = <StreamResult>[];
   final torrentLinks = <StreamResult>[];
   final seenUrls = <String>{};
+  final pendingProbes = <Future<void>>[];
 
-  void addResults(Iterable<StreamResult> incoming) {
-    var added = false;
+  final firstVerified = Completer<void>();
+  final nuvioDone = Completer<void>();
+  var announcedVerifying = false;
+
+  void emitVerified() {
+    onCandidates?.call(_rankInstantStreams(verifiedDirect, torrentLinks));
+  }
+
+  void handleIncoming(Iterable<StreamResult> incoming) {
     for (final s in incoming) {
       final key = s.url.trim();
       if (key.isEmpty || !seenUrls.add(key)) continue;
       if (_isTorrentResult(s)) {
         torrentLinks.add(s);
-      } else {
-        directLinks.add(s);
+        continue;
       }
-      added = true;
-    }
-    if (added) {
-      onCandidates?.call(_rankInstantStreams(directLinks, torrentLinks));
+      if (probeReachable == null) {
+        verifiedDirect.add(s);
+        emitVerified();
+        if (!firstVerified.isCompleted) {
+          onProgress?.call(0.65, 'Starting playback…');
+          firstVerified.complete();
+        }
+        continue;
+      }
+      if (!announcedVerifying) {
+        announcedVerifying = true;
+        onProgress?.call(0.45, 'Verifying playback…');
+      }
+      final probeFuture = probeReachable(s)
+          .catchError((Object _) => false)
+          .then((ok) {
+            if (!ok || (isCancelled?.call() ?? false)) return;
+            verifiedDirect.add(s);
+            emitVerified();
+            if (!firstVerified.isCompleted) {
+              onProgress?.call(0.65, 'Starting playback…');
+              firstVerified.complete();
+            }
+          });
+      pendingProbes.add(probeFuture);
     }
   }
 
-  final nuvioService = read<NuvioStreamService>(nuvioStreamServiceProvider);
-  final addonStreamService =
-      read<AddonStreamService>(addonStreamServiceProvider);
-  final converter =
-      read<AddonStreamConverter>(addonStreamConverterProvider);
-
-  final firstDirect = Completer<void>();
-  var nuvioDone = false;
-  var addonsDone = streamAddons.isEmpty;
-  final allDone = Completer<void>();
-
-  void checkComplete() {
-    if (nuvioDone && addonsDone && !allDone.isCompleted) {
-      allDone.complete();
-    }
-  }
-
+  // Step A: ONLY run built-in verified direct-HTTP providers first.
   StreamSubscription<NuvioProgress>? nuvioSub;
-  StreamSubscription<AddonStreamProgress>? addonSub;
-
   nuvioSub = nuvioService
       .resolve(
         tmdbId: nuvioTargetId,
@@ -390,99 +419,142 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
         season: isMovie ? null : season,
         episode: isMovie ? null : episodeNum,
         personWaiting: true,
+        only: NuvioRepository.kDefaultInstantScraperIds,
       )
       .listen(
         (progress) {
           if (isCancelled?.call() ?? false) return;
           if (progress.streams.isNotEmpty) {
-            final converted = <StreamResult>[];
-            for (final n in progress.streams) {
-              if (!n.isTorrent) converted.add(n.toStreamResult());
-            }
-            for (final n in progress.streams) {
-              if (n.isTorrent) converted.add(n.toStreamResult());
-            }
-            addResults(converted);
-            if (directLinks.isNotEmpty && !firstDirect.isCompleted) {
-              firstDirect.complete();
-            }
+            handleIncoming([
+              for (final n in progress.streams)
+                if (!n.isTorrent) n.toStreamResult(),
+            ]);
           }
-          if (!progress.isLoading) {
-            nuvioDone = true;
-            checkComplete();
+          if (!progress.isLoading && !nuvioDone.isCompleted) {
+            nuvioDone.complete();
           }
         },
         onError: (_) {
-          nuvioDone = true;
-          checkComplete();
+          if (!nuvioDone.isCompleted) nuvioDone.complete();
         },
         onDone: () {
-          nuvioDone = true;
-          checkComplete();
+          if (!nuvioDone.isCompleted) nuvioDone.complete();
         },
       );
 
-  if (streamAddons.isNotEmpty) {
-    final req = AddonStreamRequest(
-      type:
-          item.addonType ??
-          (isMovie ? 'movie' : 'series'),
-      contentId: item.url,
-      videoId: episode == null ? null : videoUrl,
-      season: season,
-      episode: episodeNum,
-      imdbId: imdbId,
-      tmdbId: int.tryParse(tmdbId ?? '') ?? item.tmdbId,
-      title: item.title,
-      year: item.year,
-    );
-    addonSub = addonStreamService
-        .resolve(
-          addons: streamAddons,
-          request: req,
-          personWaiting: true,
-        )
-        .listen(
-          (AddonStreamProgress progress) {
-            if (isCancelled?.call() ?? false) return;
-            if (progress.streams.isNotEmpty) {
-              addResults(converter.toStreamResults(progress.streams));
-              if (directLinks.isNotEmpty && !firstDirect.isCompleted) {
-                firstDirect.complete();
-              }
-            }
-            if (!progress.isLoading) {
-              addonsDone = true;
-              checkComplete();
-            }
-          },
-          onError: (_) {
-            addonsDone = true;
-            checkComplete();
-          },
-          onDone: () {
-            addonsDone = true;
-            checkComplete();
-          },
-        );
-  }
-
   try {
-    // Wait up to 7s overall, or return cleanly ~900ms after the first direct
-    // HTTP/HLS stream arrives so playback launches fast with zero dead wait.
+    // Hard cap of 6.5s for Step A; return 450ms after the first verified
+    // reachable direct stream arrives so better mirrors can still land without
+    // making the viewer wait.
     await Future.any(<Future<void>>[
-      allDone.future,
-      firstDirect.future.then(
-        (_) => Future<void>.delayed(const Duration(milliseconds: 900)),
+      nuvioDone.future.then(
+        (_) => Future.wait(List<Future<void>>.of(pendingProbes)),
       ),
-      Future<void>.delayed(const Duration(seconds: 7)),
+      firstVerified.future.then(
+        (_) => Future<void>.delayed(const Duration(milliseconds: 450)),
+      ),
+      Future<void>.delayed(const Duration(milliseconds: 6500)),
     ]);
   } finally {
     await nuvioSub.cancel();
-    await addonSub?.cancel();
   }
 
-  return _rankInstantStreams(directLinks, torrentLinks);
+  if (verifiedDirect.isNotEmpty) {
+    final ranked = _rankInstantStreams(verifiedDirect, const <StreamResult>[]);
+    onCandidates?.call(ranked);
+    return ranked;
+  }
+
+  if (isCancelled?.call() ?? false) return const <StreamResult>[];
+
+  // Step B: ONLY when built-in direct providers returned zero reachable
+  // streams, fall back to enabled Stremio add-ons.
+  final addonRepoState = read(addonRepositoryProvider);
+  final streamAddons = AddonStreamService.streamProvidersOf(
+    addonRepoState.enabled,
+  );
+  if (streamAddons.isEmpty) {
+    return const <StreamResult>[];
+  }
+
+  onProgress?.call(0.40, 'Checking installed add-ons…');
+  final addonStreamService =
+      read<AddonStreamService>(addonStreamServiceProvider);
+  final converter =
+      read<AddonStreamConverter>(addonStreamConverterProvider);
+
+  final addonFirstDirect = Completer<void>();
+  final addonDone = Completer<void>();
+  final addonDirect = <StreamResult>[];
+  final addonTorrents = <StreamResult>[];
+  final addonSeen = <String>{};
+
+  final req = AddonStreamRequest(
+    type: item.addonType ?? (isMovie ? 'movie' : 'series'),
+    contentId: item.url,
+    videoId: episode == null ? null : videoUrl,
+    season: season,
+    episode: episodeNum,
+    imdbId: imdbId,
+    tmdbId: int.tryParse(tmdbId ?? '') ?? item.tmdbId,
+    title: item.title,
+    year: item.year,
+  );
+
+  final addonSub = addonStreamService
+      .resolve(
+        addons: streamAddons,
+        request: req,
+        personWaiting: true,
+      )
+      .listen(
+        (AddonStreamProgress progress) {
+          if (isCancelled?.call() ?? false) return;
+          if (progress.streams.isNotEmpty) {
+            var added = false;
+            for (final s in converter.toStreamResults(progress.streams)) {
+              final key = s.url.trim();
+              if (key.isEmpty || !addonSeen.add(key)) continue;
+              if (_isTorrentResult(s)) {
+                addonTorrents.add(s);
+              } else {
+                addonDirect.add(s);
+              }
+              added = true;
+            }
+            if (added) {
+              onCandidates?.call(_rankInstantStreams(addonDirect, addonTorrents));
+            }
+            if (addonDirect.isNotEmpty && !addonFirstDirect.isCompleted) {
+              onProgress?.call(0.65, 'Starting playback…');
+              addonFirstDirect.complete();
+            }
+          }
+          if (!progress.isLoading && !addonDone.isCompleted) {
+            addonDone.complete();
+          }
+        },
+        onError: (_) {
+          if (!addonDone.isCompleted) addonDone.complete();
+        },
+        onDone: () {
+          if (!addonDone.isCompleted) addonDone.complete();
+        },
+      );
+
+  try {
+    await Future.any(<Future<void>>[
+      addonDone.future,
+      addonFirstDirect.future.then(
+        (_) => Future<void>.delayed(const Duration(milliseconds: 450)),
+      ),
+      Future<void>.delayed(const Duration(milliseconds: 6500)),
+    ]);
+  } finally {
+    await addonSub.cancel();
+  }
+
+  return _rankInstantStreams(addonDirect, addonTorrents);
 }
 
 (int?, int?) _parseEpisodeFromVideoUrl(String videoUrl) {

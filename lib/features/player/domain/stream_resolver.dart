@@ -290,6 +290,7 @@ Future<ResolvedPlayback> resolvePlayback({
   bool Function()? isCancelled,
   void Function(List<StreamResult> streams)? onCandidates,
   void Function(int index, ProbeOutcome outcome)? onProbe,
+  void Function(double progress, String label)? onInstantProgress,
   Future<int>? pick,
   Future<void>? abandon,
 }) async {
@@ -338,6 +339,7 @@ Future<ResolvedPlayback> resolvePlayback({
       (addon?.manifest?.hasResource('stream') ?? false);
 
   List<StreamResult> raw;
+  var alreadyVerifiedByInstant = false;
   if (handPicked) {
     raw = preloaded;
   } else if (useInstant) {
@@ -346,8 +348,11 @@ Future<ResolvedPlayback> resolvePlayback({
       item: item,
       videoUrl: videoUrl,
       onCandidates: onCandidates,
+      onProgress: onInstantProgress,
+      probeReachable: (s) async => (await probeStreamReachability(s)).reached,
       isCancelled: isCancelled,
     );
+    alreadyVerifiedByInstant = raw.isNotEmpty;
   } else if (addon != null) {
     try {
       raw = await _addonStreams(read, addon, item, videoUrl);
@@ -360,8 +365,11 @@ Future<ResolvedPlayback> resolvePlayback({
         item: item,
         videoUrl: videoUrl,
         onCandidates: onCandidates,
+        onProgress: onInstantProgress,
+        probeReachable: (s) async => (await probeStreamReachability(s)).reached,
         isCancelled: isCancelled,
       );
+      alreadyVerifiedByInstant = raw.isNotEmpty;
     }
   } else {
     try {
@@ -375,8 +383,12 @@ Future<ResolvedPlayback> resolvePlayback({
           item: item,
           videoUrl: videoUrl,
           onCandidates: onCandidates,
+          onProgress: onInstantProgress,
+          probeReachable: (s) async =>
+              (await probeStreamReachability(s)).reached,
           isCancelled: isCancelled,
         );
+        alreadyVerifiedByInstant = raw.isNotEmpty;
       } else {
         throw StreamResolutionException(
           StreamResolutionFailure.loadFailed,
@@ -390,8 +402,11 @@ Future<ResolvedPlayback> resolvePlayback({
         item: item,
         videoUrl: videoUrl,
         onCandidates: onCandidates,
+        onProgress: onInstantProgress,
+        probeReachable: (s) async => (await probeStreamReachability(s)).reached,
         isCancelled: isCancelled,
       );
+      alreadyVerifiedByInstant = raw.isNotEmpty;
     }
   }
   if (isCancelled?.call() ?? false) {
@@ -421,12 +436,13 @@ Future<ResolvedPlayback> resolvePlayback({
           streams,
           preferredSourceName: preferredSourceName,
         );
-  final index = probeCandidates <= 1
+  final effectiveProbeCandidates = alreadyVerifiedByInstant ? 0 : probeCandidates;
+  final index = effectiveProbeCandidates <= 1
       ? saved
       : await _firstHealthyStream(
           streams,
           startIndex: saved,
-          limit: probeCandidates,
+          limit: effectiveProbeCandidates,
           budget: probeBudget,
           isCancelled: isCancelled,
           onProbe: onProbe,
@@ -786,6 +802,11 @@ bool _servedByTorrServer(String url) {
 /// viewer from past the top few, or reached by failover.
 Future<bool> isReachable(StreamResult stream) async =>
     (await probeSource(stream)).reached;
+
+/// Public wrapper around [probeSource] so instant playback resolution can
+/// health-check candidates as they arrive.
+Future<ProbeOutcome> probeStreamReachability(StreamResult stream) =>
+    probeSource(stream);
 
 /// What the health probe finds out about one source, outside the race.
 Future<ProbeOutcome> probeSource(StreamResult stream) async =>

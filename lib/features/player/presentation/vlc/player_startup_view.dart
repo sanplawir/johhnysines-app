@@ -65,6 +65,10 @@ class PlayerStartupView extends StatefulWidget {
     this.rows = const <StartupRow>[],
     this.currentIndex,
     this.failed = false,
+    this.cleanMode = false,
+    this.loadingProgress,
+    this.loadingStageLabel,
+    this.onToggleSourceList,
     this.onRetry,
     this.onDoubleClick,
     this.isTv = false,
@@ -108,6 +112,22 @@ class PlayerStartupView extends StatefulWidget {
   /// Every link has been tried. Swaps the spinner for an error and offers
   /// [onRetry].
   final bool failed;
+
+  /// Netflix/OnStream clean loading mode: hides the raw scraper list, source
+  /// name, and "Source X of Y" pill while loading, keeping only the backdrop,
+  /// logo/title, spinner, progress bar, and stage label.
+  final bool cleanMode;
+
+  /// Normalized loading progress (`0.0` to `1.0`) for the startup progress bar.
+  /// When null, no progress bar is rendered (preserves legacy layout).
+  final double? loadingProgress;
+
+  /// Concise stage label shown under the progress bar (e.g. "Buffering video…").
+  final String? loadingStageLabel;
+
+  /// Optional callback invoked when the user clicks "Choose Source" after a
+  /// failure in [cleanMode].
+  final VoidCallback? onToggleSourceList;
 
   final ValueChanged<int> onPick;
   final VoidCallback onBack;
@@ -274,6 +294,19 @@ class _PlayerStartupViewState extends State<PlayerStartupView> {
     final status = widget.status;
     final detail = widget.detail;
     final reason = widget.reason;
+    final hideDetails = widget.cleanMode && !widget.failed;
+    final progress = !widget.failed ? widget.loadingProgress : null;
+    final clampedProgress = progress?.clamp(0.0, 1.0);
+    final stageLabel =
+        widget.loadingStageLabel ??
+        (status != null && status.isNotEmpty ? status : l10n.loading);
+    final showChooseSourceButton =
+        widget.failed &&
+        widget.cleanMode &&
+        widget.rows.isNotEmpty &&
+        widget.onToggleSourceList != null;
+    final showSourceList =
+        widget.rows.isNotEmpty && !hideDetails && !showChooseSourceButton;
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -323,7 +356,14 @@ class _PlayerStartupViewState extends State<PlayerStartupView> {
                   style: const TextStyle(color: Colors.white70, fontSize: 14),
                 ),
               ],
-              if (sourceName != null && sourceName.isNotEmpty) ...[
+              if (clampedProgress != null) ...[
+                const SizedBox(height: 18),
+                _StartupProgressBar(
+                  progress: clampedProgress,
+                  label: stageLabel,
+                ),
+              ],
+              if (!hideDetails && sourceName != null && sourceName.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 // One line: a plugin's name for a link can run to a
                 // paragraph, and this column has no room to give on a phone.
@@ -338,7 +378,20 @@ class _PlayerStartupViewState extends State<PlayerStartupView> {
                   ),
                 ),
               ],
-              if (status != null && status.isNotEmpty) ...[
+              if (clampedProgress == null && status != null && status.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  status,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: Colors.white.withValues(alpha: 0.62),
+                    fontSize: 14,
+                    height: 1.3,
+                  ),
+                ),
+              ] else if (widget.failed && status != null && status.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(
                   status,
@@ -365,7 +418,7 @@ class _PlayerStartupViewState extends State<PlayerStartupView> {
                   ),
                 ),
               ],
-              if (reason != null && reason.isNotEmpty) ...[
+              if (!hideDetails && reason != null && reason.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
                   reason,
@@ -375,34 +428,61 @@ class _PlayerStartupViewState extends State<PlayerStartupView> {
                   style: const TextStyle(color: Colors.white38, fontSize: 13),
                 ),
               ],
-              if (attempt != null) ...[
+              if (!hideDetails && attempt != null) ...[
                 const SizedBox(height: 12),
                 _Pill(text: l10n.sourceAttempt(attempt.index, attempt.total)),
               ],
             ],
           ),
         ),
-        if (widget.failed && widget.onRetry != null) ...[
+        if (widget.failed && (widget.onRetry != null || showChooseSourceButton)) ...[
           const SizedBox(height: 18),
-          CustomButton(
-            isPrimary: true,
-            autofocus: widget.isTv && _onTop,
-            focusNode: _retryFocus,
-            onPressed: widget.onRetry,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  const Icon(Icons.refresh_rounded, size: 18),
-                  const SizedBox(width: 8),
-                  Text(l10n.retry),
-                ],
-              ),
-            ),
+          Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 12,
+            runSpacing: 10,
+            children: [
+              if (widget.onRetry != null)
+                CustomButton(
+                  isPrimary: true,
+                  autofocus: widget.isTv && _onTop,
+                  focusNode: _retryFocus,
+                  onPressed: widget.onRetry,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const Icon(Icons.refresh_rounded, size: 18),
+                        const SizedBox(width: 8),
+                        Text(l10n.retry),
+                      ],
+                    ),
+                  ),
+                ),
+              if (showChooseSourceButton)
+                CustomButton(
+                  isPrimary: false,
+                  onPressed: widget.onToggleSourceList,
+                  child: const Padding(
+                    padding: EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.list_rounded, size: 18),
+                        SizedBox(width: 8),
+                        Text('Choose Source'),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
           ),
         ],
-        if (widget.rows.isNotEmpty) ...[
+        if (showSourceList) ...[
           const SizedBox(height: 18),
           Flexible(
             child: _SourceList(
@@ -442,6 +522,57 @@ class _Logo extends StatelessWidget {
       fit: BoxFit.contain,
       placeholder: (_, _) => fallback,
       errorWidget: (_, _, _) => fallback,
+    );
+  }
+}
+
+class _StartupProgressBar extends StatelessWidget {
+  const _StartupProgressBar({required this.progress, required this.label});
+
+  final double progress;
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final pct = (progress * 100).round().clamp(0, 100);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 340),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          ClipRRect(
+            borderRadius: BorderRadius.circular(999),
+            child: SizedBox(
+              height: 6,
+              width: double.infinity,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween<double>(end: progress),
+                duration: const Duration(milliseconds: 280),
+                curve: Curves.easeOutCubic,
+                builder: (context, value, _) => LinearProgressIndicator(
+                  value: value.clamp(0.0, 1.0),
+                  backgroundColor: Colors.white.withValues(alpha: 0.16),
+                  valueColor: const AlwaysStoppedAnimation<Color>(Colors.white),
+                  minHeight: 6,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 10),
+          Text(
+            '$label · $pct%',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: Colors.white.withValues(alpha: 0.78),
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0.2,
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

@@ -74,32 +74,30 @@ class NuvioRepository extends _$NuvioRepository {
   static const String _autoUpdateKey = 'nuvio_auto_update_v1';
   static const String _codePrefix = 'nuvio_code_';
   static const String _settingsPrefix = 'nuvio_scraper_settings_';
-  static const String _builtInSeededKey = 'nuvio_builtin_seeded_v2';
+  static const String _builtInSeededKey = 'nuvio_builtin_seeded_v3';
 
   /// Bundled asset manifest shipped inside the app so JohhnySines can stream
   /// immediately after install with zero network/repo setup.
   static const String kBundledManifestAsset = 'assets/nuvio/manifest.json';
 
-  /// Default built-in direct-HTTP provider manifest seeded once for
-  /// zero-configuration OnStream-style playback.
-  static const String kBuiltInManifestUrl =
+  /// Previous v0.1.5 upstream manifest URL (removed on upgrade so dead
+  /// upstream scrapers are replaced by the verified bundled direct fleet).
+  static const String kLegacyYoruixManifestUrl =
       'https://raw.githubusercontent.com/yoruix/nuvio-providers/refs/heads/main/manifest.json';
 
-  /// Curated fast direct-HTTP scrapers enabled by default on first launch so
-  /// low-RAM Android TV and mobile boxes stay responsive while maximizing
-  /// reliable instant playback. Users can toggle all remaining scrapers at any
-  /// time in Add-ons -> Nuvio settings.
+  /// Built-in direct-HTTP provider manifest identifier. Using the `asset://`
+  /// scheme ensures [autoUpdate] never overwrites verified bundled providers
+  /// with broken upstream scripts.
+  static const String kBuiltInManifestUrl =
+      'asset://johhnysines/direct/manifest.json';
+
+  /// Verified fast direct-HTTP scrapers bundled in assets/nuvio and enabled by
+  /// default on first launch for zero-configuration OnStream-style playback.
   static const Set<String> kDefaultInstantScraperIds = <String>{
-    'vixsrc',
-    'vidlink',
-    'yflix',
-    'vidnest',
-    'moviebox',
-    'streamflix',
-    'cinevibe',
-    'cinemacity',
-    'castle',
-    'allmovieland',
+    'vidrock',
+    'purstream',
+    'vidrock_multi',
+    'dahmer_direct',
   };
 
   /// Value matched against a scraper's `supportedPlatforms` /
@@ -193,65 +191,46 @@ class NuvioRepository extends _$NuvioRepository {
     try {
       await _loaded;
       final prefs = await SharedPreferences.getInstance();
+      final hadLegacy = state.repos.any(
+        (r) => r.manifestUrl == kLegacyYoruixManifestUrl,
+      );
       final existingIdx = state.repos.indexWhere(
         (r) => r.manifestUrl == kBuiltInManifestUrl,
       );
-      if (prefs.getBool(_builtInSeededKey) == true && existingIdx >= 0) {
+      if (prefs.getBool(_builtInSeededKey) == true &&
+          existingIdx >= 0 &&
+          !hadLegacy) {
         return;
       }
 
-      if (existingIdx >= 0) {
-        // Upgrade existing v0.1.3/v0.1.4 installs so the expanded fast
-        // direct-HTTP default set is enabled without wiping custom repos.
-        final current = state.repos[existingIdx];
-        final manifest =
-            current.manifest ??
-            await _loadBundledManifest() ??
-            await fetchManifest(kBuiltInManifestUrl);
-        final nextEnabled = <String>{
-          ...current.enabledOverrides,
-          for (final scraper in manifest.scrapers)
-            if (kDefaultInstantScraperIds.contains(scraper.id)) scraper.id,
-        };
-        final nextDisabled = <String>{
-          for (final id in current.disabledScrapers)
-            if (!kDefaultInstantScraperIds.contains(id)) id,
-        };
-        final updated = current.copyWith(
-          manifest: manifest,
-          enabledOverrides: nextEnabled,
-          disabledScrapers: nextDisabled,
-        );
-        final nextRepos = List<NuvioRepo>.of(state.repos);
-        nextRepos[existingIdx] = updated;
-        await _persist(nextRepos);
-        await prefs.setBool(_builtInSeededKey, true);
-        return;
+      if (hadLegacy) {
+        await _codeStore.deleteRepository(kLegacyYoruixManifestUrl);
       }
 
-      // Load bundled asset manifest first for zero-latency offline cold start.
-      final manifest =
-          await _loadBundledManifest() ??
-          await fetchManifest(kBuiltInManifestUrl);
+      final manifest = await _loadBundledManifest();
+      if (manifest == null) return;
+
+      final remainingRepos = state.repos
+          .where(
+            (r) =>
+                r.manifestUrl != kLegacyYoruixManifestUrl &&
+                r.manifestUrl != kBuiltInManifestUrl,
+          )
+          .toList();
+
       final now = DateTime.now();
-      final disabled = <String>{
-        for (final scraper in manifest.scrapers)
-          if (!kDefaultInstantScraperIds.contains(scraper.id)) scraper.id,
-      };
-      final enabled = <String>{
-        for (final scraper in manifest.scrapers)
-          if (kDefaultInstantScraperIds.contains(scraper.id)) scraper.id,
-      };
+      final allIds = <String>{for (final scraper in manifest.scrapers) scraper.id};
+      final existing = existingIdx >= 0 ? state.repos[existingIdx] : null;
       final repo = NuvioRepo(
         manifestUrl: kBuiltInManifestUrl,
         manifest: manifest,
-        disabledScrapers: disabled,
-        enabledOverrides: enabled,
-        addedAt: now,
+        disabledScrapers: const <String>{},
+        enabledOverrides: allIds,
+        addedAt: existing?.addedAt ?? now,
         lastCheckedAt: now,
         lastUpdatedAt: now,
       );
-      await _persist([...state.repos, repo]);
+      await _persist([repo, ...remainingRepos]);
       await prefs.setBool(_builtInSeededKey, true);
     } catch (error) {
       if (kDebugMode) debugPrint('[Nuvio] built-in seed deferred: $error');
@@ -462,6 +441,7 @@ class NuvioRepository extends _$NuvioRepository {
     final updated = <String>[];
     final added = <String, List<String>>{};
     for (final repo in List<NuvioRepo>.of(state.repos)) {
+      if (repo.manifestUrl.startsWith('asset://')) continue;
       final summary = await refreshRepository(repo.manifestUrl, silent: true);
       if (summary == null) continue;
       updated.addAll(summary.updated.map((entry) => entry.scraper.name));
@@ -488,6 +468,7 @@ class NuvioRepository extends _$NuvioRepository {
     String manifestUrl, {
     bool silent = false,
   }) async {
+    if (manifestUrl.startsWith('asset://')) return null;
     final index = state.repos.indexWhere((r) => r.manifestUrl == manifestUrl);
     if (index < 0) return null;
 
@@ -555,6 +536,7 @@ class NuvioRepository extends _$NuvioRepository {
     if (state.repos.isEmpty) return 0;
     var changes = 0;
     for (final repo in List<NuvioRepo>.of(state.repos)) {
+      if (repo.manifestUrl.startsWith('asset://')) continue;
       final summary = await refreshRepository(repo.manifestUrl, silent: true);
       changes += summary?.changeCount ?? 0;
     }
@@ -623,34 +605,25 @@ class NuvioRepository extends _$NuvioRepository {
     }
   }
 
-  /// Scraper source, from the on-disk store → bundled asset → network.
+  /// Scraper source, from bundled asset (for built-in `asset://` repo) or
+  /// on-disk cache -> network (for user-added repos).
   Future<String> codeFor(NuvioRepo repo, NuvioScraperInfo scraper) async {
+    if (repo.manifestUrl == kBuiltInManifestUrl) {
+      final bundled = await rootBundle.loadString(
+        'assets/nuvio/${scraper.filename}',
+      );
+      if (bundled.trim().isEmpty) {
+        throw NuvioException('${scraper.name} bundled file is empty.');
+      }
+      return bundled;
+    }
+
     final cached = await _codeStore.read(
       manifestUrl: repo.manifestUrl,
       scraperId: scraper.id,
       version: scraper.version,
     );
     if (cached != null) return cached;
-
-    if (repo.manifestUrl == kBuiltInManifestUrl &&
-        scraper.filename.trim().isNotEmpty) {
-      try {
-        final bundled = await rootBundle.loadString(
-          'assets/nuvio/${scraper.filename}',
-        );
-        if (bundled.trim().isNotEmpty) {
-          await _codeStore.write(
-            manifestUrl: repo.manifestUrl,
-            scraperId: scraper.id,
-            version: scraper.version,
-            code: bundled,
-          );
-          return bundled;
-        }
-      } catch (_) {
-        // Not in bundled assets (or newer upstream version) — fall back to network.
-      }
-    }
 
     final uri = repo.codeUrlFor(scraper);
     if (uri == null) {
