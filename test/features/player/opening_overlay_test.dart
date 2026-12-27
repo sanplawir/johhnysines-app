@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:skystream/core/addons/models/addon_meta.dart'
+    show kAddonItemSource;
 import 'package:skystream/core/domain/entity/multimedia_item.dart';
 import 'package:skystream/core/extensions/extension_manager.dart';
 import 'package:skystream/core/storage/history_repository.dart';
@@ -203,6 +205,47 @@ void main() {
         );
 
         await tester.pumpWidget(const SizedBox());
+      },
+    );
+
+    testWidgets(
+      'built-in direct item initializes cleanly in cleanMode without LateInitializationError',
+      variant: texturePlatform,
+      (tester) async {
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              deviceProfileProvider.overrideWithValue(
+                const AsyncValue.data(DeviceProfile(isTv: false)),
+              ),
+              playerSettingsProvider.overrideWithBuild(
+                (_, _) => const PlayerSettings(),
+              ),
+              activeProviderProvider.overrideWithValue(null),
+              historyRepositoryProvider.overrideWithValue(NoHistory()),
+            ],
+            child: MaterialApp(
+              localizationsDelegates: AppLocalizations.localizationsDelegates,
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: VlcPlayerScreen(
+                item: MultimediaItem(
+                  title: 'Dune: Part Two',
+                  url: 'tt15239678',
+                  posterUrl: '',
+                  source: kAddonItemSource,
+                  addonType: 'movie',
+                ),
+                videoUrl: 'tt15239678',
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull);
+        expect(find.byKey(openingOverlayKey), findsOneWidget);
+        expect(find.byType(LinearProgressIndicator), findsOneWidget);
+        await tester.pumpWidget(const SizedBox());
+        await tester.pump(const Duration(seconds: 8));
       },
     );
   });

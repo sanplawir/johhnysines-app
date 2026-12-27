@@ -3885,7 +3885,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         ? combinedQualityLadder(
             hlsLadder: _qualityLadder,
             streams: sources,
-            activeVideoHeight: _controller.value.videoSize?.height,
+            activeVideoHeight: _lastPublishedVideoHeight,
           )
         : _qualityLadder;
     _panelData.value = PanelData(
