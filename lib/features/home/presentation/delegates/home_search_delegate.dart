@@ -4,15 +4,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../../core/router/app_router.dart';
+import '../../../../core/addons/data/addon_client.dart';
+import '../../../../core/addons/data/builtin_addons.dart';
+import '../../../../core/addons/models/addon_meta.dart';
+import '../../../../core/domain/entity/multimedia_item.dart';
 import '../../../../core/extensions/extension_manager.dart';
 import '../../../../core/extensions/base_provider.dart';
+import '../../../../core/services/instant_playback_service.dart';
 import '../../../../core/utils/image_fallbacks.dart';
 import '../../../search/presentation/search_history_provider.dart';
 import '../../../search/presentation/search_provider.dart';
 import '../../../search/presentation/widgets/search_suggestion_row.dart';
 import '../../../../shared/focus/text_field_keys.dart';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:skystream/shared/widgets/multimedia_card.dart';
 
 import '../../../../core/network/clearance/clearance.dart';
@@ -237,8 +242,12 @@ class _HomeSearchSuggestionsState
       searchState.suggestions,
       recents,
     );
+    final previews = searchState.previewItems;
 
-    if (recents.isEmpty && suggestions.isEmpty && !isLoading) {
+    if (recents.isEmpty &&
+        previews.isEmpty &&
+        suggestions.isEmpty &&
+        !isLoading) {
       // Nothing typed and nothing searched before: the field's own hint is
       // the whole message, so leave the sheet blank rather than telling the
       // user there are no results for a query they have not made.
@@ -254,15 +263,15 @@ class _HomeSearchSuggestionsState
       );
     }
 
-    // At most ten recents and ten suggestions, so the whole list is cheap to
-    // build eagerly - and that keeps the recents inside one Semantics group.
+    final theme = Theme.of(context);
+    // At most ten recents, eight live previews, and ten suggestions.
     return ListView(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       children: [
         SearchHistorySection(
           queries: recents,
           // The first row overall takes the node, whether it is a recent or
-          // - with no history - the first suggestion.
+          // - with no history - the first preview/suggestion.
           firstItemFocusNode: recents.isNotEmpty
               ? widget.firstItemFocusNode
               : null,
@@ -270,12 +279,59 @@ class _HomeSearchSuggestionsState
           onRemove: (query) =>
               ref.read(searchHistoryProvider.notifier).remove(query),
         ),
+        for (final (index, item) in previews.indexed)
+          ListTile(
+            key: ValueKey('home-search-preview-${item.url}'),
+            focusNode: (index == 0 && recents.isEmpty)
+                ? widget.firstItemFocusNode
+                : null,
+            leading: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: SizedBox(
+                width: 36,
+                height: 52,
+                child: CachedNetworkImage(
+                  imageUrl:
+                      AppImageFallbacks.poster(
+                        item.posterUrl,
+                        label: item.title,
+                      ) ??
+                      '',
+                  fit: BoxFit.cover,
+                  memCacheWidth: 96,
+                  errorWidget: (_, _, _) => const Icon(Icons.movie_outlined),
+                ),
+              ),
+            ),
+            title: Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            subtitle: Text(
+              [
+                item.contentType == MultimediaContentType.series
+                    ? 'Series'
+                    : 'Movie',
+                if (item.year != null && item.year! > 0) '${item.year}',
+              ].join(' · '),
+              style: TextStyle(
+                color: theme.colorScheme.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+            trailing: Icon(
+              Icons.play_circle_outline_rounded,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            onTap: () => openItemDetails(context, item),
+          ),
         for (final (index, suggestion) in suggestions.indexed)
           SearchSuggestionRow(
             key: ValueKey('search-suggestion-$suggestion'),
             text: suggestion,
             icon: Icons.search_rounded,
-            focusNode: (index == 0 && recents.isEmpty)
+            focusNode: (index == 0 && recents.isEmpty && previews.isEmpty)
                 ? widget.firstItemFocusNode
                 : null,
             trailingIcon: Icons.north_west_rounded,
@@ -351,24 +407,92 @@ class _HomeSearchResultsState extends ConsumerState<_HomeSearchResults> {
     });
 
     final SkyStreamProvider? provider = ref.read(activeProviderProvider);
-    if (provider == null) {
-      if (mounted) setState(() => isLoading = false);
-      return;
+    if (provider != null) {
+      try {
+        final rawResults = await provider.search(widget.query);
+        if (rawResults.isNotEmpty) {
+          if (mounted) {
+            setState(() {
+              isLoading = false;
+              result = ProviderSearchResult(
+                providerId: provider.packageName,
+                providerName: provider.name,
+                results: rawResults.toList(),
+              );
+            });
+          }
+          return;
+        }
+      } catch (_) {
+        // Fall through to built-in Cinemeta search below.
+      }
     }
 
+    // Built-in Cinemeta catalog search so Home search always works out of the
+    // box even when no third-party SkyStream plugin is installed.
     try {
-      final rawResults = await provider.search(widget.query);
+      final trimmed = widget.query.trim();
+      final client = ref.read(addonClientProvider);
+      final cinemeta = BuiltInAddons.cinemeta;
+      final responses = await Future.wait<List<AddonMetaPreview>>([
+        client
+            .catalog(
+              cinemeta,
+              type: 'movie',
+              id: 'top',
+              extra: {'search': trimmed},
+            )
+            .catchError((Object _) => const <AddonMetaPreview>[]),
+        client
+            .catalog(
+              cinemeta,
+              type: 'series',
+              id: 'top',
+              extra: {'search': trimmed},
+            )
+            .catchError((Object _) => const <AddonMetaPreview>[]),
+      ]);
+
+      final movies = responses[0];
+      final series = responses[1];
+      final combined = <MultimediaItem>[];
+      final seenIds = <String>{};
+      final maxLen = movies.length > series.length ? movies.length : series.length;
+      for (var i = 0; i < maxLen && combined.length < 40; i++) {
+        if (i < movies.length) {
+          final m = movies[i];
+          if (m.id.isNotEmpty && seenIds.add('m:${m.id}')) {
+            combined.add(m.toMultimediaItem(addonUrl: BuiltInAddons.cinemetaUrl));
+          }
+        }
+        if (i < series.length && combined.length < 40) {
+          final s = series[i];
+          if (s.id.isNotEmpty && seenIds.add('s:${s.id}')) {
+            combined.add(s.toMultimediaItem(addonUrl: BuiltInAddons.cinemetaUrl));
+          }
+        }
+      }
+
+      final lowerQ = trimmed.toLowerCase();
+      combined.sort((a, b) {
+        final al = a.title.toLowerCase();
+        final bl = b.title.toLowerCase();
+        final aExact = al == lowerQ ? 0 : (al.startsWith(lowerQ) ? 1 : 2);
+        final bExact = bl == lowerQ ? 0 : (bl.startsWith(lowerQ) ? 1 : 2);
+        return aExact.compareTo(bExact);
+      });
+
       if (mounted) {
         setState(() {
           isLoading = false;
           result = ProviderSearchResult(
-            providerId: provider.packageName,
-            providerName: provider.name,
-            results: rawResults.toList(),
+            providerId: BuiltInAddons.cinemetaUrl,
+            providerName: 'JohhnySines',
+            results: combined,
           );
         });
       }
-    } catch (e) {
+    } catch (_) {
       if (mounted) {
         setState(() {
           isLoading = false;
@@ -463,9 +587,7 @@ class _HomeSearchResultsState extends ConsumerState<_HomeSearchResults> {
           imageUrl: AppImageFallbacks.poster(item.posterUrl, label: item.title),
           title: item.title,
           heroTag: uniqueTag,
-          onTap: () =>
-              DetailsRoute($extra: DetailsRouteExtra(item: item))
-                  .push<void>(context),
+          onTap: () => openItemDetails(context, item),
         );
       },
     );

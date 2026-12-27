@@ -378,20 +378,9 @@ class _PlayerStartupViewState extends State<PlayerStartupView> {
                   ),
                 ),
               ],
-              if (clampedProgress == null && status != null && status.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  status,
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: Colors.white.withValues(alpha: 0.62),
-                    fontSize: 14,
-                    height: 1.3,
-                  ),
-                ),
-              ] else if (widget.failed && status != null && status.isNotEmpty) ...[
+              if ((!hideDetails || widget.failed) &&
+                  status != null &&
+                  status.isNotEmpty) ...[
                 const SizedBox(height: 10),
                 Text(
                   status,

@@ -1865,6 +1865,7 @@ class _VlcPlayerControlsState extends ConsumerState<VlcPlayerControls> {
   }) {
     final optionsTab = <PlayerPanelTab>[
       PlayerPanelTab.sources,
+      PlayerPanelTab.quality,
       PlayerPanelTab.audio,
       PlayerPanelTab.subtitles,
       PlayerPanelTab.episodes,

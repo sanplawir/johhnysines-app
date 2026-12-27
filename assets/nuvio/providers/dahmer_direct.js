@@ -25,10 +25,10 @@ const TMDB_API_KEYS = [
   "e49339e830e014e414c2b9a71b2d4f82"
 ];
 const CONFIG_TAGS = [
-  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj0xODY1ZjQzYTA1NDljYTUwZDM0MWRkOWFiOGIyOWY0OTo6bGltaXQ9Mw",
-  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj00MzljNDc4YTc3MWYzNWMwNTAyMmY5ZmVhYmNjYTAxYzo6bGltaXQ9Mw",
-  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj04MjY1YmQxNjc5NjYzYTdlYTEyYWMxNjhkYTg0ZDJlODo6bGltaXQ9Mw",
-  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj1lNDkzMzllODMwZTAxNGU0MTRjMmI5YTcxYjJkNGY4Mjo6bGltaXQ9Mw"
+  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj0xODY1ZjQzYTA1NDljYTUwZDM0MWRkOWFiOGIyOWY0OTo6bGltaXQ9MTI",
+  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj00MzljNDc4YTc3MWYzNWMwNTAyMmY5ZmVhYmNjYTAxYzo6bGltaXQ9MTI",
+  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj04MjY1YmQxNjc5NjYzYTdlYTEyYWMxNjhkYTg0ZDJlODo6bGltaXQ9MTI",
+  "aHR0cHM6Ly9hLjExMTQ3Ny54eXovOkExMTo6dG1kYj1lNDkzMzllODMwZTAxNGU0MTRjMmI5YTcxYjJkNGY4Mjo6bGltaXQ9MTI"
 ];
 function httpGet(_0) {
   return __async(this, arguments, function* (url, options = {}) {
@@ -253,16 +253,18 @@ function formatCholeCard(opt) {
 }
 function getStreams(tmdbId, mediaType = "movie", season = 1, episode = 1) {
   return __async(this, null, function* () {
-    if (mediaType === "tv" || mediaType === "series") {
-      return [];
-    }
-    const mediaMeta = yield getMediaMeta(tmdbId, "movie");
+    const isTv = mediaType === "tv" || mediaType === "series";
+    const mediaMeta = yield getMediaMeta(tmdbId, isTv ? "tv" : "movie");
     if (!mediaMeta || !mediaMeta.imdbId)
       return [];
     const streams = [];
+    const tierCounts = {};
+    const streamPath = isTv
+      ? `series/${mediaMeta.imdbId}:${season || 1}:${episode || 1}.json`
+      : `movie/${mediaMeta.imdbId}.json`;
     for (const tag of CONFIG_TAGS) {
       try {
-        const url = `https://st.111477.xyz/config/${tag}/stream/movie/${mediaMeta.imdbId}.json`;
+        const url = `https://st.111477.xyz/config/${tag}/stream/${streamPath}`;
         const data = yield httpGet(url, {
           headers: { "User-Agent": "Mozilla/5.0" },
           timeout: 8e3
@@ -281,6 +283,10 @@ function getStreams(tmdbId, mediaType = "movie", season = 1, episode = 1) {
             server: "DahmerMovies",
             provider: "DahmerMovies"
           });
+          const tier = String(card.quality || "other").toLowerCase();
+          if ((tierCounts[tier] || 0) >= 2)
+            continue;
+          tierCounts[tier] = (tierCounts[tier] || 0) + 1;
           const hdrs = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
           };

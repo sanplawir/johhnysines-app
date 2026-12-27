@@ -164,26 +164,11 @@ void openTmdbInstantPlay(
   ).push<void>(context);
 }
 
-/// Primary OnStream-style navigation helper:
-/// - Built-in / instant movies go straight into the player on 1 click.
-/// - Series (which require season/episode selection) open the detail screen.
+/// Primary navigation helper: always opens the preview/details page first so
+/// viewers can see the synopsis, rating, cast, and trailer before pressing
+/// Play (which launches instant 1-click playback with no source searching).
 void openItemPrimaryAction(BuildContext context, MultimediaItem item) {
-  if (item.source == kAddonItemSource) {
-    if (item.contentType == MultimediaContentType.movie) {
-      PlayerRoute(
-        $extra: PlayerRouteExtra(item: item, videoUrl: item.url),
-      ).push<void>(context);
-      return;
-    }
-    AddonDetailRoute(
-      type: item.addonType ?? 'series',
-      id: item.url,
-      addonUrl: item.addonUrl ?? BuiltInAddons.cinemetaUrl,
-    ).push<void>(context);
-    return;
-  }
-
-  DetailsRoute($extra: DetailsRouteExtra(item: item)).push<void>(context);
+  openItemDetails(context, item);
 }
 
 /// Secondary details navigation helper (e.g. long-press on a movie poster when
@@ -555,6 +540,100 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
   }
 
   return _rankInstantStreams(addonDirect, addonTorrents);
+}
+
+/// Runs quietly in the background after initial 1-click playback starts so
+/// slower built-in direct providers (e.g. 4K, 720p, 480p mirrors) can finish
+/// and populate the player's resolution-only Quality tab without delaying
+/// playback startup.
+Future<List<StreamResult>> enrichInstantResolutionStreams({
+  required ProviderReader read,
+  required MultimediaItem item,
+  required String videoUrl,
+  required Set<String> existingUrls,
+  required Future<bool> Function(StreamResult stream) probeReachable,
+  bool Function()? isCancelled,
+}) async {
+  if (isCancelled?.call() ?? false) return const <StreamResult>[];
+  final isMovie = item.contentType == MultimediaContentType.movie;
+  final episode = item.episodes?.firstWhereOrNull((e) => e.url == videoUrl);
+  final (parsedSeason, parsedEpisode) = _parseEpisodeFromVideoUrl(videoUrl);
+  final season = episode?.season ?? parsedSeason;
+  final episodeNum = episode?.episode ?? parsedEpisode;
+
+  final imdbId =
+      item.imdbId ??
+      (item.url.startsWith('tt') ? item.url.split(':').first : null);
+  var tmdbId = item.tmdbId != null && item.tmdbId! > 0
+      ? '${item.tmdbId}'
+      : (item.url.startsWith('tmdb:')
+            ? item.url.substring(5).split(':').first
+            : null);
+  if (tmdbId == null && imdbId != null) {
+    tmdbId = await read(nuvioTmdbServiceProvider).tmdbIdForImdbId(
+      imdbId,
+      type: isMovie ? 'movie' : 'tv',
+    );
+  }
+  if (isCancelled?.call() ?? false) return const <StreamResult>[];
+
+  final nuvioTargetId = tmdbId ?? imdbId ?? item.url;
+  final nuvioService = read<NuvioStreamService>(nuvioStreamServiceProvider);
+
+  final seen = <String>{...existingUrls};
+  final discovered = <StreamResult>[];
+  final pendingProbes = <Future<void>>[];
+  final done = Completer<void>();
+
+  final sub = nuvioService
+      .resolve(
+        tmdbId: nuvioTargetId,
+        mediaType: isMovie ? 'movie' : 'tv',
+        season: isMovie ? null : season,
+        episode: isMovie ? null : episodeNum,
+        personWaiting: false,
+        only: NuvioRepository.kDefaultInstantScraperIds,
+      )
+      .listen(
+        (progress) {
+          if (isCancelled?.call() ?? false) return;
+          for (final n in progress.streams) {
+            if (n.isTorrent) continue;
+            final s = n.toStreamResult();
+            final key = s.url.trim();
+            if (key.isEmpty || !seen.add(key)) continue;
+            pendingProbes.add(
+              probeReachable(s)
+                  .catchError((Object _) => false)
+                  .then((ok) {
+                    if (ok && !(isCancelled?.call() ?? false)) {
+                      discovered.add(s);
+                    }
+                  }),
+            );
+          }
+          if (!progress.isLoading && !done.isCompleted) done.complete();
+        },
+        onError: (_) {
+          if (!done.isCompleted) done.complete();
+        },
+        onDone: () {
+          if (!done.isCompleted) done.complete();
+        },
+      );
+
+  try {
+    await Future.any(<Future<void>>[
+      done.future.then(
+        (_) => Future.wait(List<Future<void>>.of(pendingProbes)),
+      ),
+      Future<void>.delayed(const Duration(seconds: 9)),
+    ]);
+  } finally {
+    await sub.cancel();
+  }
+
+  return _rankInstantStreams(discovered, const <StreamResult>[]);
 }
 
 (int?, int?) _parseEpisodeFromVideoUrl(String videoUrl) {

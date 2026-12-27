@@ -74,7 +74,7 @@ class NuvioRepository extends _$NuvioRepository {
   static const String _autoUpdateKey = 'nuvio_auto_update_v1';
   static const String _codePrefix = 'nuvio_code_';
   static const String _settingsPrefix = 'nuvio_scraper_settings_';
-  static const String _builtInSeededKey = 'nuvio_builtin_seeded_v3';
+  static const String _builtInSeededKey = 'nuvio_builtin_seeded_v4';
 
   /// Bundled asset manifest shipped inside the app so JohhnySines can stream
   /// immediately after install with zero network/repo setup.

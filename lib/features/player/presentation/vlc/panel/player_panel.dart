@@ -78,9 +78,11 @@ Set<PlayerPanelTab> availablePanelTabs({
   required int episodeCount,
   required int fileCount,
   int qualityCount = 0,
+  bool resolutionOnlyMode = false,
 }) => <PlayerPanelTab>{
-  if (sourceCount > 0) PlayerPanelTab.sources,
-  if (qualityCount > 1) PlayerPanelTab.quality,
+  if (!resolutionOnlyMode && sourceCount > 0) PlayerPanelTab.sources,
+  if (resolutionOnlyMode ? qualityCount >= 1 : qualityCount > 1)
+    PlayerPanelTab.quality,
   PlayerPanelTab.audio,
   PlayerPanelTab.subtitles,
   if (episodeCount > 1) PlayerPanelTab.episodes,

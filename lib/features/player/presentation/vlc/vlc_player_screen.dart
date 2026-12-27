@@ -17,7 +17,11 @@ import 'package:riverpod_annotation/riverpod_annotation.dart'
 import 'package:vlc_player/vlc_player.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
+import '../../../../core/addons/data/addon_repository.dart';
+import '../../../../core/addons/data/addon_subtitle_service.dart';
 import '../../../../core/addons/models/addon_meta.dart' show kAddonItemSource;
+import '../../../../core/addons/models/addon_stream_source.dart'
+    show AddonSubtitleTrack;
 import '../../../../core/domain/entity/multimedia_item.dart';
 import '../../../../core/network/clearance/clearance.dart';
 import '../../../../core/network/dio_client_provider.dart';
@@ -30,6 +34,8 @@ import '../../../../core/extensions/providers.dart';
 import '../../../../core/models/tmdb_details.dart';
 import '../../../../core/models/torrent_status.dart';
 import '../../../../core/services/download_service.dart';
+import '../../../../core/services/instant_playback_service.dart'
+    show enrichInstantResolutionStreams;
 import '../../../../core/services/local_proxy_service.dart';
 import '../../../../core/storage/episode_watch_repository.dart';
 import '../../../../core/storage/history_repository.dart';
@@ -43,7 +49,8 @@ import '../../domain/episode_navigator.dart';
 import '../../../skip/data/skip_service.dart';
 import '../../domain/clear_key.dart';
 import '../../domain/hls_video_length.dart';
-import '../../domain/hls_quality.dart' show qualityLadderOf;
+import '../../domain/hls_quality.dart'
+    show bestStreamIndexForHeight, combinedQualityLadder, qualityLadderOf;
 import '../../domain/live_window.dart';
 import '../../domain/media_options.dart';
 import '../../domain/playback_progress.dart';
@@ -61,6 +68,7 @@ import '../../domain/skip_segments.dart';
 import '../../domain/source_row_status.dart';
 import '../../domain/playback_tracker.dart';
 import '../../domain/stream_resolver.dart';
+import '../../domain/subtitle_duration_matcher.dart';
 import '../../domain/subtitle_search_target.dart';
 import '../../domain/subtitle_style.dart';
 import '../../domain/track_language.dart';
@@ -394,6 +402,18 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
   String _loadStageLabel = 'Connecting to stream…';
   bool _manualSourceListVisible = false;
   Timer? _smoothProgressTimer;
+
+  /// Guard keys for background resolution enrichment and duration-matched
+  /// automatic subtitle matching (each runs at most once per episode/source).
+  String? _enrichedResolutionKey;
+  String? _autoSubtitlesKey;
+  CancelToken? _autoSubtitlesCancel;
+  double? _lastPublishedVideoHeight;
+
+  bool get _isBuiltInDirect =>
+      widget.item.source == kAddonItemSource &&
+      widget.item.streamAddonUrl == null &&
+      (widget.preloadedStreams == null || widget.preloadedStreams!.isEmpty);
 
   /// The episode currently playing. Mutable because advancing swaps media on
   /// this same State rather than pushing a new route.
@@ -1270,6 +1290,11 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     // the previous attempt list is worse than showing nothing.
     _forgetSources();
     _manualSourceListVisible = false;
+    _enrichedResolutionKey = null;
+    _autoSubtitlesKey = null;
+    _autoSubtitlesCancel?.cancel();
+    _autoSubtitlesCancel = null;
+    _lastPublishedVideoHeight = null;
     _loadProgress = 0.08;
     _loadStageLabel = 'Connecting to stream…';
     _startSmoothProgressTimer();
@@ -3856,6 +3881,13 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
             ? (_candidates.isNotEmpty ? _candidates : previous.sources)
             : const <StreamResult>[]);
     _publishedSourcesMedia = media;
+    final effectiveLadder = _isBuiltInDirect
+        ? combinedQualityLadder(
+            hlsLadder: _qualityLadder,
+            streams: sources,
+            activeVideoHeight: _controller.value.videoSize?.height,
+          )
+        : _qualityLadder;
     _panelData.value = PanelData(
       sources: sources,
       // -1 whenever nothing is playing, which is a re-resolve or the failed
@@ -3872,8 +3904,9 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       qualityFilteredFallback: resolved?.qualityFilteredFallback ?? false,
       // None while nothing plays: a failed stage has no stream to choose a
       // quality of.
-      qualityLadder: _stage == _Stage.failed ? const <int>[] : _qualityLadder,
+      qualityLadder: _stage == _Stage.failed ? const <int>[] : effectiveLadder,
       qualityPick: _qualityPick,
+      resolutionOnlyMode: _isBuiltInDirect,
       // The list the next arrow walks, filtered the same way, so what the
       // panel offers and what Next does can never disagree.
       episodes: effectiveEpisodes(widget.item, _currentEpisode),
@@ -3939,14 +3972,48 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
 
   /// A quality picked in the Quality tab: a height, or null for Auto.
   ///
-  /// Holds for the rest of this player session. Reopens this source where it
-  /// is, as a step-down does, when it changes the cap the media plays under;
-  /// a pick of what Auto already plays at changes only the tick.
+  /// Holds for the rest of this player session. When the current HLS stream
+  /// natively contains [height], reopens it under that adaptive cap; otherwise
+  /// (in built-in resolution-only mode) switches seamlessly to the best
+  /// resolved direct stream matching [height] at the current timestamp.
   void _pickQuality(int? height) {
-    if (_disposed || _resolved == null || _stage != _Stage.playing) return;
+    final resolved = _resolved;
+    if (_disposed || resolved == null || _stage != _Stage.playing) return;
     if (height == _qualityPick) return;
     _qualityPick = height;
     _publishPanelData();
+
+    if (height != null && !_qualityLadder.contains(height) && _isBuiltInDirect) {
+      final targetIdx = bestStreamIndexForHeight(
+        resolved.streams,
+        height,
+        failed: _failedRows,
+      );
+      if (targetIdx != null && targetIdx != _attemptIndex) {
+        unawaited(
+          _openAttempt(
+            targetIdx,
+            startAt: _reopenTarget(),
+            reason: 'quality',
+            keepPicture: true,
+          ),
+        );
+        return;
+      }
+    }
+
+    if (height == null && _isBuiltInDirect && _attemptIndex != 0) {
+      unawaited(
+        _openAttempt(
+          0,
+          startAt: _reopenTarget(),
+          reason: 'quality',
+          keepPicture: true,
+        ),
+      );
+      return;
+    }
+
     final cap = renditionCapFor(
       deviceCap: _adaptiveMaxHeight,
       pick: height,
@@ -4464,7 +4531,20 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       // end-of-media has to judge by on a source too short to be resumable,
       // and the only proof that a source which reports none never had one.
       _checkReportedLength(value);
-      if (value.duration > Duration.zero) _lastSeenDuration = value.duration;
+      if (value.duration > Duration.zero) {
+        _lastSeenDuration = value.duration;
+        if (_sawFrames && value.duration >= const Duration(minutes: 2)) {
+          _maybeAutoLoadMatchedSubtitles(value.duration);
+        }
+      }
+      final vHeight = value.videoSize?.height;
+      if (_isBuiltInDirect &&
+          vHeight != null &&
+          vHeight > 0 &&
+          vHeight != _lastPublishedVideoHeight) {
+        _lastPublishedVideoHeight = vHeight;
+        _publishPanelData();
+      }
       final sample = ProgressSample(
         position: value.position,
         duration: value.duration,
@@ -4551,7 +4631,11 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       _playedRows.add(_attemptIndex);
       _publishPanelData();
       _maybeReadQualityLadder();
+      _maybeEnrichInstantResolutions();
       _maybeReadLiveSegment();
+      if (_lastSeenDuration >= const Duration(minutes: 2)) {
+        _maybeAutoLoadMatchedSubtitles(_lastSeenDuration);
+      }
       _setFailReason(null);
       // A new picture, so the bars come up over it for a moment; on a
       // television that is also where focus lands.
@@ -5401,6 +5485,236 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _publishPanelData();
   }
 
+  /// Collects any slower built-in direct providers quietly after playback
+  /// begins so additional resolution tiers (4K, 720p, 480p, 360p) populate the
+  /// Quality tab without slowing initial playback startup.
+  void _maybeEnrichInstantResolutions() {
+    if (_disposed || !_isBuiltInDirect) return;
+    final resolved = _resolved;
+    if (resolved == null) return;
+    final key = '$_resolveGeneration|$_videoUrl';
+    if (_enrichedResolutionKey == key) return;
+    _enrichedResolutionKey = key;
+    final generation = _resolveGeneration;
+    final existingUrls = <String>{for (final s in resolved.streams) s.url.trim()};
+
+    unawaited(() async {
+      try {
+        final extra = await enrichInstantResolutionStreams(
+          read: _read,
+          item: widget.item,
+          videoUrl: _videoUrl,
+          existingUrls: existingUrls,
+          probeReachable: (s) async =>
+              (await probeStreamReachability(s)).reached,
+          isCancelled: () => _disposed || generation != _resolveGeneration,
+        );
+        if (_disposed ||
+            generation != _resolveGeneration ||
+            extra.isEmpty ||
+            _resolved == null) {
+          return;
+        }
+        final current = _resolved!;
+        final seen = <String>{for (final s in current.streams) s.url.trim()};
+        final uniqueExtra = <StreamResult>[
+          for (final s in extra)
+            if (seen.add(s.url.trim())) s,
+        ];
+        if (uniqueExtra.isEmpty) return;
+        _resolved = ResolvedPlayback(
+          streams: <StreamResult>[...current.streams, ...uniqueExtra],
+          index: current.index,
+          qualityFilteredFallback: current.qualityFilteredFallback,
+        );
+        _policy.appendCandidates([
+          for (final stream in uniqueExtra)
+            RecoveryCandidate(
+              authority: Uri.tryParse(stream.url)?.authority ?? '',
+              checkable: !isUncheckableSource(stream),
+            ),
+        ]);
+        _publishPanelData();
+      } catch (_) {
+        // Best-effort enrichment only.
+      }
+    }());
+  }
+
+  /// Silently fetches online subtitles (from keyless OpenSubtitles v3 + any
+  /// enabled subtitle add-ons) once the active source's duration is known,
+  /// probes candidate files for cue end timestamps, and populates ONLY tracks
+  /// matching this source's duration into the Subtitles tab.
+  void _maybeAutoLoadMatchedSubtitles(Duration videoDuration) {
+    if (_disposed || _stage != _Stage.playing) return;
+    final key = '$_videoUrl|$_attemptIndex';
+    if (_autoSubtitlesKey == key) return;
+    final target = SubtitleSearchTarget.of(
+      widget.item,
+      _torrentFileIndex != null ? null : _currentEpisode,
+    );
+    final imdbId = target.imdbId;
+    if (imdbId == null || imdbId.isEmpty) return;
+
+    _autoSubtitlesKey = key;
+    _autoSubtitlesCancel?.cancel();
+    final cancel = _autoSubtitlesCancel = CancelToken();
+    final generation = _generation;
+
+    unawaited(() async {
+      try {
+        final subtitleService = _read(addonSubtitleServiceProvider);
+        final enabledAddons = _read(addonRepositoryProvider).enabled;
+        final sources = subtitleService.sources(enabledAddons);
+        if (sources.isEmpty) return;
+
+        final lookupId = target.hasEpisode
+            ? '$imdbId:${target.season}:${target.episode}'
+            : imdbId;
+        final lookupType = target.hasEpisode ? 'series' : 'movie';
+
+        final rawLists = await Future.wait(
+          sources.map(
+            (addon) => subtitleService
+                .ask(
+                  addon,
+                  type: lookupType,
+                  id: lookupId,
+                  cancelToken: cancel,
+                )
+                .catchError((Object _) => const <AddonSubtitleTrack>[]),
+          ),
+        );
+        if (_disposed || cancel.isCancelled || generation != _generation) {
+          return;
+        }
+
+        final preferredLang =
+            languageCodeOf(_read(subtitleLanguageProvider)) ?? 'en';
+        final allCandidates = <AddonSubtitleTrack>[
+          for (final list in rawLists) ...list,
+        ];
+        if (allCandidates.isEmpty) return;
+
+        // Prioritize up to 6 tracks in preferred/English language plus up to 1
+        // per other distinct language (capped at 14 total probes) to stay fast.
+        final prioritized = <AddonSubtitleTrack>[];
+        final seenUrls = <String>{};
+        var prefCount = 0;
+        for (final track in allCandidates) {
+          final code = languageCodeOf(track.lang) ?? track.lang.toLowerCase();
+          if (code != preferredLang && code != 'en') continue;
+          if (!seenUrls.add(track.url)) continue;
+          prioritized.add(track);
+          if (++prefCount >= 6) break;
+        }
+        final otherLangSeen = <String>{};
+        for (final track in allCandidates) {
+          if (prioritized.length >= 14) break;
+          final code = languageCodeOf(track.lang) ?? track.lang.toLowerCase();
+          if (code == preferredLang || code == 'en') continue;
+          if (!otherLangSeen.add(code)) continue;
+          if (!seenUrls.add(track.url)) continue;
+          prioritized.add(track);
+        }
+
+        final dio = _read(dioClientProvider);
+        final matched =
+            <({AddonSubtitleTrack track, int deltaMs, bool isPreferred})>[];
+        final queue = List<AddonSubtitleTrack>.of(prioritized);
+
+        Future<void> worker() async {
+          while (queue.isNotEmpty &&
+              !_disposed &&
+              !cancel.isCancelled &&
+              generation == _generation) {
+            final track = queue.removeAt(0);
+            try {
+              final resp = await dio
+                  .get<String>(
+                    track.url,
+                    cancelToken: cancel,
+                    options: Options(
+                      responseType: ResponseType.plain,
+                      receiveTimeout: const Duration(seconds: 4),
+                      sendTimeout: const Duration(seconds: 4),
+                    ),
+                  )
+                  .timeout(const Duration(seconds: 5));
+              final body = resp.data;
+              if (body == null || body.isEmpty) continue;
+              // Inspect the last 16 KB (enough to cover the final cues cleanly).
+              final tail = body.length > 16384
+                  ? body.substring(body.length - 16384)
+                  : body;
+              final subDur =
+                  extractSubtitleLastTimestamp(tail) ??
+                  extractSubtitleLastTimestamp(body);
+              if (subDur == null) continue;
+              if (!subtitleMatchesVideoDuration(
+                videoDuration: videoDuration,
+                subtitleDuration: subDur,
+              )) {
+                continue;
+              }
+              final code =
+                  languageCodeOf(track.lang) ?? track.lang.toLowerCase();
+              matched.add((
+                track: track,
+                deltaMs: subtitleDurationDeltaMs(videoDuration, subDur),
+                isPreferred: code == preferredLang || code == 'en',
+              ));
+            } catch (_) {
+              // Skip unreachable/malformed subtitle candidate.
+            }
+          }
+        }
+
+        await Future.wait(List.generate(4, (_) => worker()));
+        if (_disposed ||
+            cancel.isCancelled ||
+            generation != _generation ||
+            matched.isEmpty) {
+          return;
+        }
+
+        matched.sort((a, b) {
+          if (a.isPreferred != b.isPreferred) {
+            return a.isPreferred ? -1 : 1;
+          }
+          return a.deltaMs.compareTo(b.deltaMs);
+        });
+
+        final langCounts = <String, int>{};
+        final toAdd = <SideCarSource>[];
+        for (final entry in matched) {
+          final code =
+              languageCodeOf(entry.track.lang) ??
+              entry.track.lang.toLowerCase();
+          final maxPerLang = entry.isPreferred ? 2 : 1;
+          final count = langCounts[code] ?? 0;
+          if (count >= maxPerLang) continue;
+          final uri = Uri.tryParse(entry.track.url);
+          if (uri == null) continue;
+          langCounts[code] = count + 1;
+          final suffix = count > 0 ? ' #${count + 1}' : '';
+          toAdd.add((
+            url: uri,
+            label: '${entry.track.label}$suffix',
+            language: entry.track.lang,
+            headers: null,
+          ));
+          if (toAdd.length >= 10) break;
+        }
+
+        if (toAdd.isEmpty || _disposed || generation != _generation) return;
+        _sideCars.addSourceTracksIfAbsent(toAdd);
+      } catch (_) {
+        // Online search button remains available as manual fallback.
+      }
+    }());
+  }
+
   void _capLength(Duration length) {
     _controller.setDurationCap(length);
     // Taken before the cap, with libVLC's length in it - and on a video too
@@ -5506,6 +5820,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _tracker?.finish();
     _disposed = true;
     _stopSmoothProgressTimer();
+    _autoSubtitlesCancel?.cancel();
     _prefetchTimer?.cancel();
     _torrentPoll?.cancel();
     _waitAwake?.cancel();
@@ -6068,11 +6383,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       ],
       currentIndex: current,
       failed: failed,
-      cleanMode:
-          !_manualSourceListVisible &&
-          widget.item.source == kAddonItemSource &&
-          widget.item.streamAddonUrl == null &&
-          (widget.preloadedStreams == null || widget.preloadedStreams!.isEmpty),
+      cleanMode: !_manualSourceListVisible && _isBuiltInDirect,
       loadingProgress: _loadProgress,
       loadingStageLabel: _loadStageLabel,
       onToggleSourceList: () => setState(() => _manualSourceListVisible = true),

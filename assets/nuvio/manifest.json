@@ -1,6 +1,6 @@
 {
   "name": "JohhnySines Direct",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "scrapers": [
     {
       "id": "vidrock",
@@ -41,10 +41,10 @@
     {
       "id": "dahmer_direct",
       "name": "Direct Cinema",
-      "description": "Direct MP4/MKV movie streams.",
-      "version": "1.6.0",
+      "description": "Direct 4K/1080p/720p MP4/MKV movie and TV streams.",
+      "version": "1.7.0",
       "author": "JohhnySines",
-      "supportedTypes": ["movie"],
+      "supportedTypes": ["movie", "tv"],
       "filename": "providers/dahmer_direct.js",
       "enabled": true,
       "formats": ["mp4", "mkv"],

@@ -93,6 +93,7 @@ class PanelData {
     this.qualityFilteredFallback = false,
     this.qualityLadder = const <int>[],
     this.qualityPick,
+    this.resolutionOnlyMode = false,
     this.episodes = const <Episode>[],
     this.currentEpisode,
     this.files = const <TorrentFile>[],
@@ -138,6 +139,11 @@ class PanelData {
   /// ticks the one that plays under it.
   final int? qualityPick;
 
+  /// When true (built-in direct playback), hides the raw Sources tab and
+  /// exposes ONLY clean resolution choices (4K, 1080p, 720p, 480p, 360p) in
+  /// the Quality tab.
+  final bool resolutionOnlyMode;
+
   /// The list the next arrow walks, filtered the same way.
   final List<Episode> episodes;
   final Episode? currentEpisode;
@@ -160,6 +166,7 @@ class PanelData {
     episodeCount: episodes.length,
     fileCount: files.length,
     qualityCount: qualityLadder.length,
+    resolutionOnlyMode: resolutionOnlyMode,
   );
 
   PanelData copyWith({
@@ -172,6 +179,7 @@ class PanelData {
     List<int>? qualityLadder,
     int? qualityPick,
     bool clearQualityPick = false,
+    bool? resolutionOnlyMode,
     List<Episode>? episodes,
     Episode? currentEpisode,
     bool clearCurrentEpisode = false,
@@ -191,6 +199,7 @@ class PanelData {
           qualityFilteredFallback ?? this.qualityFilteredFallback,
       qualityLadder: qualityLadder ?? this.qualityLadder,
       qualityPick: clearQualityPick ? null : qualityPick ?? this.qualityPick,
+      resolutionOnlyMode: resolutionOnlyMode ?? this.resolutionOnlyMode,
       episodes: episodes ?? this.episodes,
       currentEpisode: clearCurrentEpisode
           ? null
@@ -226,6 +235,7 @@ class PanelData {
         qualityFilteredFallback == other.qualityFilteredFallback &&
         listEquals(qualityLadder, other.qualityLadder) &&
         qualityPick == other.qualityPick &&
+        resolutionOnlyMode == other.resolutionOnlyMode &&
         listEquals(episodes, other.episodes) &&
         currentEpisode == other.currentEpisode &&
         _sameFiles(files, other.files) &&
@@ -245,6 +255,7 @@ class PanelData {
     qualityFilteredFallback,
     Object.hashAll(qualityLadder),
     qualityPick,
+    resolutionOnlyMode,
     Object.hashAll(episodes),
     currentEpisode,
     Object.hashAll(files.map((f) => Object.hash(f.index, f.name, f.sizeBytes))),

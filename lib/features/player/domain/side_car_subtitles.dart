@@ -166,6 +166,27 @@ class SideCarSubtitles extends ChangeNotifier {
     return added;
   }
 
+  /// Appends additional source-origin side-cars (such as duration-matched
+  /// online subtitles) without removing existing tracks or disturbing active
+  /// playback. Deduplicates by URL.
+  List<SideCarTrack> addSourceTracksIfAbsent(Iterable<SideCarSource> sources) {
+    final existingUrls = {for (final t in _tracks) t.url.toString()};
+    final added = <SideCarTrack>[];
+    for (final source in sources) {
+      if (!existingUrls.add(source.url.toString())) continue;
+      added.add(_create(source, SideCarOrigin.source));
+    }
+    if (added.isEmpty) return const <SideCarTrack>[];
+    final insertAt = _tracks.indexWhere((t) => t.origin != SideCarOrigin.source);
+    if (insertAt < 0) {
+      _tracks.addAll(added);
+    } else {
+      _tracks.insertAll(insertAt, added);
+    }
+    _notify();
+    return added;
+  }
+
   /// Adds a file the viewer brought.
   SideCarTrack addViewerTrack(Uri url, {String? label, String? language}) {
     final track = _create((

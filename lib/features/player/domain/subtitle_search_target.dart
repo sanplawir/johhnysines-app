@@ -48,10 +48,16 @@ class SubtitleSearchTarget {
         (item.episodes?.length ?? 0) <= 1;
     final season = film ? 0 : episode?.season ?? 0;
     final number = film ? 0 : episode?.episode ?? 0;
+    final urlImdb = item.url.startsWith('tt')
+        ? item.url.split(':').first
+        : null;
     return SubtitleSearchTarget(
       title: item.title,
       imdbId: normalizeImdbId(
-        item.imdbId ?? item.syncData?['imdbId'] ?? item.syncData?['imdb_id'],
+        item.imdbId ??
+            item.syncData?['imdbId'] ??
+            item.syncData?['imdb_id'] ??
+            urlImdb,
       ),
       tmdbId: item.tmdbId,
       season: season > 0 ? season : null,

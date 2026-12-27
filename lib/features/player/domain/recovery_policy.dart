@@ -324,6 +324,17 @@ class RecoveryPolicy {
     reset();
   }
 
+  /// Appends late-arriving verified candidates (such as background resolution
+  /// enrichment streams) without resetting the active session's recovery
+  /// budgets or probe history.
+  void appendCandidates(List<RecoveryCandidate> extra) {
+    if (extra.isEmpty) return;
+    _candidates = List<RecoveryCandidate>.unmodifiable([
+      ..._candidates,
+      ...extra,
+    ]);
+  }
+
   /// What the race's probe found for [source].
   void probed(int source, ProbeOutcome outcome) => _probes[source] = outcome;
 

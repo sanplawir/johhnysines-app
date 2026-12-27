@@ -7,9 +7,13 @@ import 'package:skystream/core/domain/entity/multimedia_item.dart';
 import 'package:skystream/core/nuvio/data/nuvio_repository.dart';
 import 'package:skystream/core/nuvio/models/nuvio_models.dart';
 import 'package:skystream/core/services/instant_playback_service.dart';
+import 'package:skystream/features/player/domain/hls_quality.dart';
 import 'package:skystream/features/player/domain/playback_recovery.dart';
 import 'package:skystream/features/player/domain/source_row_status.dart';
+import 'package:skystream/features/player/domain/subtitle_duration_matcher.dart';
+import 'package:skystream/features/player/domain/subtitle_search_target.dart';
 import 'package:skystream/features/player/presentation/player_debug_flags.dart';
+import 'package:skystream/features/player/presentation/vlc/panel/player_panel.dart';
 import 'package:skystream/features/player/presentation/vlc/player_startup_view.dart';
 import 'package:skystream/l10n/generated/app_localizations.dart';
 import 'package:vlc_player/vlc_player.dart';
@@ -187,6 +191,127 @@ void main() {
 
     test('playerAndroidRenderer remains PlatformView for MediaCodec hardware video', () {
       expect(playerAndroidRenderer, VlcAndroidRenderer.platformView);
+    });
+  });
+
+  group('v0.1.7 resolution-only Quality tab & multi-resolution ladder', () {
+    test('combinedQualityLadder merges HLS variants, direct stream resolutions, and video height', () {
+      const streams = <StreamResult>[
+        StreamResult(
+          url: 'https://cdn.test/4k.mkv',
+          source: 'Direct · 2160p',
+          providerName: 'Direct',
+        ),
+        StreamResult(
+          url: 'https://cdn.test/1080.m3u8',
+          source: 'Direct · 1080p',
+          providerName: 'Direct',
+        ),
+        StreamResult(
+          url: 'https://cdn.test/480.m3u8',
+          source: 'Direct · 480p',
+          providerName: 'Direct',
+        ),
+      ];
+      final ladder = combinedQualityLadder(
+        hlsLadder: const [720, 360],
+        streams: streams,
+        activeVideoHeight: 1088,
+      );
+      expect(ladder, equals([2160, 1080, 720, 480, 360]));
+      expect(bestStreamIndexForHeight(streams, 2160), 0);
+      expect(bestStreamIndexForHeight(streams, 1080), 1);
+      expect(bestStreamIndexForHeight(streams, 480), 2);
+      expect(bestStreamIndexForHeight(streams, 360), isNull);
+    });
+
+    test('availablePanelTabs hides Sources and exposes Quality in resolutionOnlyMode', () {
+      final tabs = availablePanelTabs(
+        sourceCount: 5,
+        episodeCount: 1,
+        fileCount: 0,
+        qualityCount: 1,
+        resolutionOnlyMode: true,
+      );
+      expect(tabs, contains(PlayerPanelTab.quality));
+      expect(tabs, isNot(contains(PlayerPanelTab.sources)));
+      expect(tabs, contains(PlayerPanelTab.audio));
+      expect(tabs, contains(PlayerPanelTab.subtitles));
+    });
+  });
+
+  group('v0.1.7 duration-matched subtitle filtering', () {
+    test('extractSubtitleLastTimestamp parses SRT, WebVTT, and ASS end timestamps', () {
+      const srt = '''
+1
+00:00:05,000 --> 00:00:08,500
+Hello world.
+
+900
+02:38:12,250 --> 02:38:16,500
+The end.
+''';
+      expect(
+        extractSubtitleLastTimestamp(srt),
+        const Duration(hours: 2, minutes: 38, seconds: 16, milliseconds: 500),
+      );
+
+      const vtt = '''
+WEBVTT
+
+00:41:10.100 --> 00:41:14.750
+Final line.
+''';
+      expect(
+        extractSubtitleLastTimestamp(vtt),
+        const Duration(minutes: 41, seconds: 14, milliseconds: 750),
+      );
+
+      const ass =
+          'Dialogue: 0,0:44:10.00,0:44:15.50,Default,,0,0,0,,Goodbye!';
+      expect(
+        extractSubtitleLastTimestamp(ass),
+        const Duration(minutes: 44, seconds: 15, milliseconds: 500),
+      );
+    });
+
+    test('subtitleMatchesVideoDuration accepts silent end credits and rejects wrong cuts/FPS', () {
+      const dune = Duration(hours: 2, minutes: 46); // 166 min
+      // Ends 8 min before credits finish -> valid match.
+      expect(
+        subtitleMatchesVideoDuration(
+          videoDuration: dune,
+          subtitleDuration: const Duration(hours: 2, minutes: 38),
+        ),
+        isTrue,
+      );
+      // Runs 5 minutes past end of video -> wrong cut/FPS -> rejected.
+      expect(
+        subtitleMatchesVideoDuration(
+          videoDuration: dune,
+          subtitleDuration: const Duration(hours: 2, minutes: 51),
+        ),
+        isFalse,
+      );
+      // Ends 40 minutes early -> truncated / wrong cut -> rejected.
+      expect(
+        subtitleMatchesVideoDuration(
+          videoDuration: dune,
+          subtitleDuration: const Duration(hours: 2, minutes: 6),
+        ),
+        isFalse,
+      );
+    });
+
+    test('SubtitleSearchTarget extracts IMDb id from Cinemeta item.url', () {
+      final item = MultimediaItem(
+        title: 'Dune: Part Two',
+        url: 'tt15239678',
+        posterUrl: '',
+        contentType: MultimediaContentType.movie,
+      );
+      final target = SubtitleSearchTarget.of(item, null);
+      expect(target.imdbId, 'tt15239678');
     });
   });
 }
