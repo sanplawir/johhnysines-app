@@ -140,30 +140,40 @@ class NuvioTmdbService {
       return _cinemetaTmdbFallback(trimmed, type: type, cacheKey: cacheKey);
     }
 
-    final response = await _dio.get<dynamic>(
-      '$_base/find/$trimmed',
-      queryParameters: {'api_key': key, 'external_source': 'imdb_id'},
-      options: Options(
-        receiveTimeout: const Duration(seconds: 15),
-        validateStatus: (status) => status != null && status < 500,
-      ),
-    );
-    final data = response.data;
-    if (data is! Map) return null;
-    final bucket = type == 'tv' ? 'tv_results' : 'movie_results';
-    final results = data[bucket] is List && (data[bucket] as List).isNotEmpty
-        ? data[bucket] as List
-        : (data['movie_results'] is List &&
-                  (data['movie_results'] as List).isNotEmpty
-              ? data['movie_results'] as List
-              : data['tv_results'] as List? ?? const []);
-    if (results.isEmpty) return null;
-    final first = results.first;
-    if (first is! Map) return null;
-    final id = first['id']?.toString();
-    if (id == null || id.isEmpty) return null;
-    _imdbToTmdb[cacheKey] = id;
-    return id;
+    try {
+      final response = await _dio.get<dynamic>(
+        '$_base/find/$trimmed',
+        queryParameters: {'api_key': key, 'external_source': 'imdb_id'},
+        options: Options(
+          receiveTimeout: const Duration(seconds: 6),
+          validateStatus: (status) => status != null && status < 500,
+        ),
+      );
+      final data = response.data;
+      if (response.statusCode == 200 && data is Map) {
+        final bucket = type == 'tv' ? 'tv_results' : 'movie_results';
+        final results =
+            data[bucket] is List && (data[bucket] as List).isNotEmpty
+            ? data[bucket] as List
+            : (data['movie_results'] is List &&
+                      (data['movie_results'] as List).isNotEmpty
+                  ? data['movie_results'] as List
+                  : data['tv_results'] as List? ?? const []);
+        if (results.isNotEmpty) {
+          final first = results.first;
+          if (first is Map) {
+            final id = first['id']?.toString();
+            if (id != null && id.isNotEmpty) {
+              _imdbToTmdb[cacheKey] = id;
+              return id;
+            }
+          }
+        }
+      }
+    } catch (_) {
+      // Network error, rate-limit, or ISP TMDB block: fall back to Cinemeta.
+    }
+    return _cinemetaTmdbFallback(trimmed, type: type, cacheKey: cacheKey);
   }
 
   /// Season numbers of a show (specials excluded).

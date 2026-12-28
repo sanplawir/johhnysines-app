@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -5,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:skystream/core/config/tmdb_config.dart';
 import 'package:skystream/core/domain/entity/multimedia_item.dart';
 import 'package:skystream/core/models/tmdb_details.dart';
+import 'package:skystream/core/nuvio/data/nuvio_tmdb.dart';
 import 'package:skystream/features/details/presentation/person_details_screen.dart';
 import 'package:skystream/features/details/presentation/widgets/movie_cast_list.dart';
 import 'package:skystream/features/library/data/playlist_models.dart';
@@ -138,5 +141,47 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
 
     expect(find.byType(PersonDetailsScreen), findsOneWidget);
+  });
+
+  test('NuvioTmdbService.tmdbIdForImdbId falls back to Cinemeta when TMDB fails', () async {
+    final dio = Dio();
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          final uri = options.uri.toString();
+          if (uri.contains('api.themoviedb.org')) {
+            handler.reject(
+              DioException(
+                requestOptions: options,
+                type: DioExceptionType.connectionTimeout,
+                error: 'Simulated TMDB block',
+              ),
+            );
+            return;
+          }
+          if (uri.contains('v3-cinemeta.strem.io/meta/series/tt1190634.json')) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: jsonDecode('{"meta":{"id":"tt1190634","moviedb_id":76479}}'),
+              ),
+            );
+            return;
+          }
+          handler.resolve(
+            Response<dynamic>(
+              requestOptions: options,
+              statusCode: 404,
+              data: <String, dynamic>{},
+            ),
+          );
+        },
+      ),
+    );
+
+    final svc = NuvioTmdbService(dio, () => TmdbConfig.apiKey);
+    final resolved = await svc.tmdbIdForImdbId('tt1190634', type: 'tv');
+    expect(resolved, '76479');
   });
 }

@@ -336,10 +336,13 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
             ? item.url.substring(5).split(':').first
             : null);
   if (tmdbId == null && imdbId != null) {
-    tmdbId = await read(nuvioTmdbServiceProvider).tmdbIdForImdbId(
-      imdbId,
-      type: isMovie ? 'movie' : 'tv',
-    );
+    try {
+      tmdbId = await read(nuvioTmdbServiceProvider)
+          .tmdbIdForImdbId(imdbId, type: isMovie ? 'movie' : 'tv')
+          .timeout(const Duration(seconds: 7));
+    } catch (_) {
+      // Proceed with IMDb ID if TMDB/Cinemeta lookup fails or times out.
+    }
   }
   if (isCancelled?.call() ?? false) return const <StreamResult>[];
 
@@ -347,6 +350,8 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
   final nuvioService = read<NuvioStreamService>(nuvioStreamServiceProvider);
 
   final verifiedDirect = <StreamResult>[];
+  final unverifiedDirect = <StreamResult>[];
+  final failedProbeUrls = <String>{};
   final torrentLinks = <StreamResult>[];
   final seenUrls = <String>{};
   final pendingProbes = <Future<void>>[];
@@ -367,6 +372,7 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
         torrentLinks.add(s);
         continue;
       }
+      unverifiedDirect.add(s);
       if (probeReachable == null) {
         verifiedDirect.add(s);
         emitVerified();
@@ -383,7 +389,11 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
       final probeFuture = probeReachable(s)
           .catchError((Object _) => false)
           .then((ok) {
-            if (!ok || (isCancelled?.call() ?? false)) return;
+            if (isCancelled?.call() ?? false) return;
+            if (!ok) {
+              failedProbeUrls.add(key);
+              return;
+            }
             verifiedDirect.add(s);
             emitVerified();
             if (!firstVerified.isCompleted) {
@@ -428,9 +438,9 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
       );
 
   try {
-    // Hard cap of 6.5s for Step A; return 450ms after the first verified
-    // reachable direct stream arrives so better mirrors can still land without
-    // making the viewer wait.
+    // Allow up to 14s for slower built-in direct providers (e.g. cold isolate
+    // startup or 7–12s HLS providers) while still returning 450ms after the
+    // first verified stream lands so fast titles start immediately.
     await Future.any(<Future<void>>[
       nuvioDone.future.then(
         (_) => Future.wait(List<Future<void>>.of(pendingProbes)),
@@ -438,14 +448,36 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
       firstVerified.future.then(
         (_) => Future<void>.delayed(const Duration(milliseconds: 450)),
       ),
-      Future<void>.delayed(const Duration(milliseconds: 6500)),
+      Future<void>.delayed(const Duration(milliseconds: 14000)),
     ]);
+    // If streams arrived right before the timeout and probes are still
+    // settling, give them a brief grace window instead of discarding them.
+    if (verifiedDirect.isEmpty &&
+        pendingProbes.isNotEmpty &&
+        !(isCancelled?.call() ?? false)) {
+      await Future.any(<Future<void>>[
+        firstVerified.future,
+        Future.wait(List<Future<void>>.of(pendingProbes)),
+        Future<void>.delayed(const Duration(milliseconds: 2500)),
+      ]);
+    }
   } finally {
     await nuvioSub.cancel();
   }
 
   if (verifiedDirect.isNotEmpty) {
     final ranked = _rankInstantStreams(verifiedDirect, const <StreamResult>[]);
+    onCandidates?.call(ranked);
+    return ranked;
+  }
+
+  // Never discard direct streams that arrived from our built-in providers just
+  // because an HTTP range/HEAD probe was still in flight when the timeout hit.
+  final unsettledDirect = unverifiedDirect
+      .where((s) => !failedProbeUrls.contains(s.url.trim()))
+      .toList();
+  if (unsettledDirect.isNotEmpty && !(isCancelled?.call() ?? false)) {
+    final ranked = _rankInstantStreams(unsettledDirect, const <StreamResult>[]);
     onCandidates?.call(ranked);
     return ranked;
   }
@@ -459,10 +491,34 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
     addonRepoState.enabled,
   );
   if (streamAddons.isEmpty) {
+    if (unverifiedDirect.isNotEmpty) {
+      final ranked = _rankInstantStreams(
+        unverifiedDirect,
+        const <StreamResult>[],
+      );
+      onCandidates?.call(ranked);
+      return ranked;
+    }
     return const <StreamResult>[];
   }
 
   onProgress?.call(0.40, 'Checking installed add-ons…');
+  var effectiveImdbId = imdbId;
+  if (effectiveImdbId == null && item.title.trim().isNotEmpty) {
+    try {
+      effectiveImdbId = await read(addonClientProvider)
+          .resolveImdbId(
+            title: item.title,
+            type: isMovie ? 'movie' : 'series',
+            year: item.year,
+          )
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {
+      // Best-effort IMDb resolution for tmdb:-only titles.
+    }
+  }
+  if (isCancelled?.call() ?? false) return const <StreamResult>[];
+
   final addonStreamService =
       read<AddonStreamService>(addonStreamServiceProvider);
   final converter =
@@ -474,13 +530,24 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
   final addonTorrents = <StreamResult>[];
   final addonSeen = <String>{};
 
+  final effectiveVideoId = episode == null
+      ? null
+      : (videoUrl.startsWith('tmdb:') &&
+                effectiveImdbId != null &&
+                season != null &&
+                episodeNum != null
+            ? '$effectiveImdbId:$season:$episodeNum'
+            : videoUrl);
+
   final req = AddonStreamRequest(
     type: item.addonType ?? (isMovie ? 'movie' : 'series'),
-    contentId: item.url,
-    videoId: episode == null ? null : videoUrl,
+    contentId: (item.url.startsWith('tmdb:') && effectiveImdbId != null)
+        ? effectiveImdbId
+        : item.url,
+    videoId: effectiveVideoId,
     season: season,
     episode: episodeNum,
-    imdbId: imdbId,
+    imdbId: effectiveImdbId,
     tmdbId: int.tryParse(tmdbId ?? '') ?? item.tmdbId,
     title: item.title,
     year: item.year,
@@ -539,7 +606,17 @@ Future<List<StreamResult>> resolveInstantPlaybackStreams({
     await addonSub.cancel();
   }
 
-  return _rankInstantStreams(addonDirect, addonTorrents);
+  final addonRanked = _rankInstantStreams(addonDirect, addonTorrents);
+  if (addonRanked.isNotEmpty) return addonRanked;
+  if (unverifiedDirect.isNotEmpty) {
+    final ranked = _rankInstantStreams(
+      unverifiedDirect,
+      const <StreamResult>[],
+    );
+    onCandidates?.call(ranked);
+    return ranked;
+  }
+  return const <StreamResult>[];
 }
 
 /// Runs quietly in the background after initial 1-click playback starts so
@@ -570,10 +647,13 @@ Future<List<StreamResult>> enrichInstantResolutionStreams({
             ? item.url.substring(5).split(':').first
             : null);
   if (tmdbId == null && imdbId != null) {
-    tmdbId = await read(nuvioTmdbServiceProvider).tmdbIdForImdbId(
-      imdbId,
-      type: isMovie ? 'movie' : 'tv',
-    );
+    try {
+      tmdbId = await read(nuvioTmdbServiceProvider)
+          .tmdbIdForImdbId(imdbId, type: isMovie ? 'movie' : 'tv')
+          .timeout(const Duration(seconds: 7));
+    } catch (_) {
+      // Proceed with IMDb ID if TMDB/Cinemeta lookup fails.
+    }
   }
   if (isCancelled?.call() ?? false) return const <StreamResult>[];
 

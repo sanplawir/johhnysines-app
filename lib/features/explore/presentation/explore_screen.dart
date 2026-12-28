@@ -1,4 +1,3 @@
-import 'package:collection/collection.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -398,8 +397,6 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
   }
 
   Widget _buildScrollView(BuildContext context) {
-    final l10n = AppLocalizations.of(context)!;
-
     if (TmdbConfig.apiKey.isEmpty) {
       return _ExploreBuiltInCatalogView(
         scrollController: _scrollController,
@@ -439,14 +436,11 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
         });
 
     if (isAllFailedOrEmpty) {
-      final firstError = allSections.firstWhereOrNull((s) => s.hasError)?.error;
-      return _buildNeedsKeyOrErrorState(
-        context,
-        icon: Icons.cloud_off_rounded,
-        title: l10n.siteNotReachable,
-        subtitle: 'Could not load Explore content. Check your internet connection or verify your TMDB API key.',
-        errorDetails: firstError?.toString(),
-        showApiKeyButton: true,
+      // If TMDB is blocked/unreachable on the user's network, fall back cleanly
+      // to the built-in Cinemeta Explore catalog so Explore always works.
+      return _ExploreBuiltInCatalogView(
+        scrollController: _scrollController,
+        onAddTmdbKey: () => showTmdbApiKeyDialog(context, ref),
       );
     }
 
@@ -476,87 +470,6 @@ class _ExploreScreenState extends ConsumerState<ExploreScreen>
             );
           }),
         ],
-      ),
-    );
-  }
-
-  Widget _buildNeedsKeyOrErrorState(
-    BuildContext context, {
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    String? errorDetails,
-    bool showApiKeyButton = false,
-  }) {
-    final l10n = AppLocalizations.of(context)!;
-    final theme = Theme.of(context);
-
-    return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(24.0),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 80, color: theme.colorScheme.error),
-            const SizedBox(height: 24),
-            Text(
-              title,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.headlineSmall?.copyWith(
-                fontWeight: FontWeight.bold,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text(
-              subtitle,
-              textAlign: TextAlign.center,
-              style: theme.textTheme.bodyLarge?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-            if (errorDetails != null && errorDetails.isNotEmpty) ...[
-              const SizedBox(height: 24),
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: SelectableText(
-                  errorDetails,
-                  style: TextStyle(
-                    fontFamily: 'monospace',
-                    fontSize: 12,
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: 32),
-            Wrap(
-              spacing: 12,
-              runSpacing: 12,
-              alignment: WrapAlignment.center,
-              children: [
-                FilledButton.icon(
-                  onPressed: _refreshAll,
-                  icon: const Icon(Icons.refresh_rounded),
-                  label: Text(l10n.retry),
-                ),
-                if (showApiKeyButton)
-                  ElevatedButton.icon(
-                    onPressed: () => showTmdbApiKeyDialog(context, ref),
-                    icon: const Icon(Icons.vpn_key_rounded),
-                    label: const Text('TMDB API Key'),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: theme.colorScheme.secondaryContainer,
-                      foregroundColor: theme.colorScheme.onSecondaryContainer,
-                    ),
-                  ),
-              ],
-            ),
-          ],
-        ),
       ),
     );
   }
