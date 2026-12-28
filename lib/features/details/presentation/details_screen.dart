@@ -19,6 +19,8 @@ import 'package:skystream/shared/widgets/custom_widgets.dart';
 
 import '../../library/presentation/library_provider.dart';
 import '../../library/presentation/library_state.dart';
+import '../../library/presentation/playlist_provider.dart';
+import '../../library/presentation/widgets/save_to_playlist_sheet.dart';
 
 import 'details_controller.dart';
 import "widgets/details_layout_widgets.dart";
@@ -260,6 +262,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
               Focus(
                 descendantsAreTraversable: false,
                 child: IconButton(
+                  tooltip: isBookmarked
+                      ? 'Remove from Bookmarks'
+                      : 'Save to Bookmarks',
                   icon: Icon(
                     isBookmarked
                         ? Icons.bookmark_rounded
@@ -279,6 +284,36 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
                     backgroundColor: Colors.black45,
                     foregroundColor: Colors.white,
                   ),
+                ),
+              ),
+              const SizedBox(width: 6),
+              Focus(
+                descendantsAreTraversable: false,
+                child: Builder(
+                  builder: (context) {
+                    final inPlaylist = ref
+                        .watch(playlistsProvider)
+                        .any((p) => p.containsUrl(item.url));
+                    return IconButton(
+                      tooltip: inPlaylist
+                          ? 'Manage Playlists'
+                          : 'Add to Playlist',
+                      icon: Icon(
+                        inPlaylist
+                            ? Icons.playlist_add_check_rounded
+                            : Icons.playlist_add_rounded,
+                        color: inPlaylist
+                            ? Theme.of(context).colorScheme.primary
+                            : Colors.white,
+                      ),
+                      onPressed: () =>
+                          showSaveToPlaylistDialog(context, ref, item),
+                      style: IconButton.styleFrom(
+                        backgroundColor: Colors.black45,
+                        foregroundColor: Colors.white,
+                      ),
+                    );
+                  },
                 ),
               ),
               const SizedBox(width: 8),
@@ -478,6 +513,9 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
         actions: [
           // Bookmark — D-pad reachable
           IconButton(
+            tooltip: isBookmarked
+                ? 'Remove from Bookmarks'
+                : 'Save to Bookmarks',
             icon: Icon(
               isBookmarked
                   ? Icons.bookmark_rounded
@@ -497,6 +535,31 @@ class _DetailsScreenState extends ConsumerState<DetailsScreen> {
               backgroundColor: isDark ? Colors.black45 : Colors.white54,
               foregroundColor: textColor,
             ),
+          ),
+          const SizedBox(width: 6),
+          // Playlist — D-pad reachable
+          Builder(
+            builder: (context) {
+              final inPlaylist = ref
+                  .watch(playlistsProvider)
+                  .any((p) => p.containsUrl(item.url));
+              return IconButton(
+                tooltip: inPlaylist ? 'Manage Playlists' : 'Add to Playlist',
+                icon: Icon(
+                  inPlaylist
+                      ? Icons.playlist_add_check_rounded
+                      : Icons.playlist_add_rounded,
+                  color: inPlaylist
+                      ? Theme.of(context).colorScheme.primary
+                      : textColor,
+                ),
+                onPressed: () => showSaveToPlaylistDialog(context, ref, item),
+                style: IconButton.styleFrom(
+                  backgroundColor: isDark ? Colors.black45 : Colors.white54,
+                  foregroundColor: textColor,
+                ),
+              );
+            },
           ),
           const SizedBox(width: 8),
         ],

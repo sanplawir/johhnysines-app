@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/addons/data/builtin_addons.dart';
+import '../../../core/addons/models/addon_meta.dart' show kAddonItemSource;
+import '../../../core/domain/entity/multimedia_item.dart';
 import '../../../core/models/tmdb_details.dart';
 import '../../../core/services/instant_playback_service.dart';
 
@@ -26,6 +29,10 @@ import 'widgets/movie_trailers_carousel.dart';
 import 'widgets/movie_production_companies.dart';
 import 'widgets/movie_seasons_list.dart';
 import 'widgets/episode_picker_sheet.dart';
+import '../../library/presentation/library_provider.dart';
+import '../../library/presentation/library_state.dart';
+import '../../library/presentation/playlist_provider.dart';
+import '../../library/presentation/widgets/save_to_playlist_sheet.dart';
 import '../../sources/presentation/plugin_sources_sheet.dart';
 import '../../../../shared/widgets/thumbnail_error_placeholder.dart';
 import '../../../../shared/widgets/shimmer_placeholder.dart';
@@ -242,6 +249,92 @@ class _TmdbMovieDetailsScreenState
     return scaffold;
   }
 
+  MultimediaItem _toMultimediaItem(TmdbDetails data) {
+    final isMovie = widget.mediaType == 'movie';
+    final tmdbId = data.tmdbId ?? widget.movieId;
+    final hasImdb = data.imdbId != null && data.imdbId!.startsWith('tt');
+    final year = data.releaseDateFull.length >= 4
+        ? int.tryParse(data.releaseDateFull.substring(0, 4))
+        : null;
+    return MultimediaItem(
+      title: data.title,
+      url: hasImdb ? data.imdbId! : 'tmdb:$tmdbId',
+      posterUrl: data.posterUrl,
+      bannerUrl: data.backdropImageUrl,
+      logoUrl: data.logoUrl,
+      description: data.overview,
+      contentType: isMovie
+          ? MultimediaContentType.movie
+          : MultimediaContentType.series,
+      year: year,
+      score: data.voteAverage,
+      tags: data.genres,
+      tmdbId: tmdbId,
+      imdbId: data.imdbId,
+      source: kAddonItemSource,
+      addonUrl: BuiltInAddons.cinemetaUrl,
+      addonType: isMovie ? 'movie' : 'series',
+    );
+  }
+
+  List<Widget> _buildLibraryActions(
+    TmdbDetails data, {
+    required Color backgroundColor,
+    required Color iconColor,
+  }) {
+    final item = _toMultimediaItem(data);
+    final libraryState = ref.watch(libraryProvider);
+    final isBookmarked = switch (libraryState) {
+      LibrarySuccess(items: final items) =>
+        items.any((e) => e.url.trim() == item.url.trim()),
+      _ => false,
+    };
+    final inPlaylist = ref
+        .watch(playlistsProvider)
+        .any((p) => p.containsUrl(item.url));
+    final primary = Theme.of(context).colorScheme.primary;
+
+    return [
+      IconButton(
+        tooltip: isBookmarked ? 'Remove from Bookmarks' : 'Save to Bookmarks',
+        icon: Icon(
+          isBookmarked
+              ? Icons.bookmark_rounded
+              : Icons.bookmark_border_rounded,
+          color: isBookmarked ? primary : iconColor,
+        ),
+        onPressed: () {
+          final notifier = ref.read(libraryProvider.notifier);
+          if (isBookmarked) {
+            notifier.removeItem(item.url);
+          } else {
+            notifier.addItem(item);
+          }
+        },
+        style: IconButton.styleFrom(
+          backgroundColor: backgroundColor,
+          foregroundColor: iconColor,
+        ),
+      ),
+      const SizedBox(width: 6),
+      IconButton(
+        tooltip: inPlaylist ? 'Manage Playlists' : 'Add to Playlist',
+        icon: Icon(
+          inPlaylist
+              ? Icons.playlist_add_check_rounded
+              : Icons.playlist_add_rounded,
+          color: inPlaylist ? primary : iconColor,
+        ),
+        onPressed: () => showSaveToPlaylistDialog(context, ref, item),
+        style: IconButton.styleFrom(
+          backgroundColor: backgroundColor,
+          foregroundColor: iconColor,
+        ),
+      ),
+      const SizedBox(width: 8),
+    ];
+  }
+
   Widget _buildDesktopLayout(TmdbDetails data, bool isHeavyLoading) {
     final isMovie = widget.mediaType == 'movie';
     final seasons = data.seasons;
@@ -267,6 +360,11 @@ class _TmdbMovieDetailsScreenState
             backgroundColor: isDark ? Colors.black45 : Colors.white54,
             foregroundColor: textColor,
           ),
+        ),
+        actions: _buildLibraryActions(
+          data,
+          backgroundColor: isDark ? Colors.black45 : Colors.white54,
+          iconColor: textColor,
         ),
       ),
       extendBodyBehindAppBar: true,
@@ -415,6 +513,12 @@ class _TmdbMovieDetailsScreenState
             },
           ),
           centerTitle: false,
+          actions: _buildLibraryActions(
+            data,
+            backgroundColor: Theme.of(context).colorScheme.onSurface
+                .withValues(alpha: 0.14),
+            iconColor: Theme.of(context).colorScheme.onSurface,
+          ),
           flexibleSpace: FlexibleSpaceBar(
             background: ValueListenableBuilder<double>(
               valueListenable: _scrollOffset,

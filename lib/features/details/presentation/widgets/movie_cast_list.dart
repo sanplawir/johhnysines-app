@@ -6,6 +6,7 @@ import '../../../../shared/widgets/cards_wrapper.dart';
 import '../../../../shared/widgets/desktop_scroll_wrapper.dart';
 import '../../../../core/utils/responsive_breakpoints.dart';
 import '../../../../core/models/tmdb_details.dart';
+import '../person_details_screen.dart';
 
 class MovieCastList extends StatefulWidget {
   final List<TmdbCast> cast;
@@ -114,98 +115,118 @@ class _MovieCastListState extends State<MovieCastList> {
     );
   }
 
+  void _openPerson(BuildContext context, TmdbCast person) {
+    Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => PersonDetailsScreen(
+          personId: person.id,
+          name: person.name,
+          initialProfileUrl: person.profileImageUrl,
+        ),
+      ),
+    );
+  }
+
   Widget _buildDesktopItem(BuildContext context, int index) {
     final actor = widget.cast[index];
-    return CardsWrapper(
-      onTap: () {},
-      borderRadius: BorderRadius.circular(40),
-      child: Column(
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(40),
-            child: CachedNetworkImage(
-              imageUrl: actor.profileImageUrl ?? '',
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: CardsWrapper(
+        onTap: () => _openPerson(context, actor),
+        borderRadius: BorderRadius.circular(40),
+        child: Column(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(40),
+              child: CachedNetworkImage(
+                imageUrl: actor.profileImageUrl ?? '',
+                width: 80,
+                height: 80,
+                // No memCacheWidth — TMDB profile source is already w185 which
+                // matches 80 dp × 3 DPR. Forcing smaller blurs on hi-DPR.
+                fit: BoxFit.cover,
+                errorWidget: (_, _, _) =>
+                    ThumbnailErrorPlaceholder(label: actor.name, iconSize: 30),
+              ),
+            ),
+            const SizedBox(height: 8),
+            SizedBox(
               width: 80,
-              height: 80,
-              // No memCacheWidth — TMDB profile source is already w185 which
-              // matches 80 dp × 3 DPR. Forcing smaller blurs on hi-DPR.
-              fit: BoxFit.cover,
-              errorWidget: (_, _, _) =>
-                  ThumbnailErrorPlaceholder(label: actor.name, iconSize: 30),
+              child: Text(
+                actor.name,
+                style: TextStyle(color: widget.textColor, fontSize: 12),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          SizedBox(
-            width: 80,
-            child: Text(
-              actor.name,
-              style: TextStyle(color: widget.textColor, fontSize: 12),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
+            SizedBox(
+              width: 80,
+              child: Text(
+                actor.character,
+                style: TextStyle(color: widget.textSecondary, fontSize: 10),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+              ),
             ),
-          ),
-          SizedBox(
-            width: 80,
-            child: Text(
-              actor.character,
-              style: TextStyle(color: widget.textSecondary, fontSize: 10),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }
 
   Widget _buildMobileItem(BuildContext context, int index) {
     final member = widget.cast[index];
-    return CardsWrapper(
-      onTap: () {},
-      borderRadius: BorderRadius.circular(8),
-      child: Container(
-        width: 90,
-        margin: const EdgeInsets.only(right: 16),
-        child: Column(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(35),
-              child: CachedNetworkImage(
-                imageUrl: member.profileImageUrl ?? '',
-                width: 70,
-                height: 70,
-                // No memCacheWidth — see desktop branch above.
-                fit: BoxFit.cover,
-                errorWidget: (_, _, _) =>
-                    ThumbnailErrorPlaceholder(label: member.name, iconSize: 30),
+    return MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: CardsWrapper(
+        onTap: () => _openPerson(context, member),
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          width: 90,
+          margin: const EdgeInsets.only(right: 16),
+          child: Column(
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(35),
+                child: CachedNetworkImage(
+                  imageUrl: member.profileImageUrl ?? '',
+                  width: 70,
+                  height: 70,
+                  // No memCacheWidth — see desktop branch above.
+                  fit: BoxFit.cover,
+                  errorWidget: (_, _, _) => ThumbnailErrorPlaceholder(
+                    label: member.name,
+                    iconSize: 30,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Text(
-              member.name,
-              maxLines: 2,
-              textAlign: TextAlign.center,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface,
-                fontSize: 13,
-                fontWeight: FontWeight.bold,
+              const SizedBox(height: 8),
+              Text(
+                member.name,
+                maxLines: 2,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface,
+                  fontSize: 13,
+                  fontWeight: FontWeight.bold,
+                ),
               ),
-            ),
-            Text(
-              member.character,
-              maxLines: 1,
-              textAlign: TextAlign.center,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: Theme.of(context).colorScheme.onSurface
-                    .withValues(alpha: 0.6),
-                fontSize: 11,
+              Text(
+                member.character,
+                maxLines: 1,
+                textAlign: TextAlign.center,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurface
+                      .withValues(alpha: 0.6),
+                  fontSize: 11,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

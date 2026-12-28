@@ -14,6 +14,8 @@ class TmdbService {
   final Map<String, _SuggestionCacheEntry> _suggestionsCache = {};
   final Map<String, _CacheEntry<Map<String, dynamic>>> _seasonDetailsCache = {};
   final Map<String, _CacheEntry<Map<String, dynamic>>> _tvExtraCache = {};
+  final Map<String, _CacheEntry<Map<String, dynamic>>> _personDetailsCache = {};
+  final Map<String, int?> _personSearchCache = {};
   final Map<String, Future<Map<String, dynamic>?>> _inFlightRequests = {};
 
   TmdbService(Dio baseDio)
@@ -1039,6 +1041,108 @@ class TmdbService {
         );
         break;
       }
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>?> getPersonDetails(
+    int personId, {
+    String language = 'en-US',
+  }) async {
+    if (TmdbConfig.apiKey.isEmpty) return null;
+
+    final cacheKey = 'person:$personId:$language';
+    final cached = _personDetailsCache[cacheKey];
+    if (cached != null &&
+        DateTime.now().difference(cached.cachedAt) < _detailsCacheTtl) {
+      return cached.data;
+    }
+
+    if (_inFlightRequests.containsKey(cacheKey)) {
+      return await _inFlightRequests[cacheKey];
+    }
+
+    final future = _fetchPersonDetails(
+      personId,
+      language: language,
+      cacheKey: cacheKey,
+    );
+    _inFlightRequests[cacheKey] = future;
+    try {
+      return await future;
+    } finally {
+      unawaited(_inFlightRequests.remove(cacheKey));
+    }
+  }
+
+  Future<Map<String, dynamic>?> _fetchPersonDetails(
+    int personId, {
+    required String language,
+    required String cacheKey,
+  }) async {
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '/person/$personId',
+        queryParameters: {
+          'api_key': TmdbConfig.apiKey,
+          'language': language,
+          'append_to_response': 'combined_credits',
+        },
+      );
+      if (response.statusCode == 200 && response.data != null) {
+        _personDetailsCache[cacheKey] = _CacheEntry(
+          response.data!,
+          DateTime.now(),
+        );
+        return response.data;
+      }
+      talker.warning(
+        'TmdbService.getPersonDetails: status ${response.statusCode} for $personId',
+      );
+    } catch (e, st) {
+      talker.error(
+        'TmdbService.getPersonDetails failed for $personId',
+        e,
+        st,
+      );
+    }
+    return null;
+  }
+
+  Future<int?> searchPersonId(String name) async {
+    final trimmed = name.trim();
+    if (trimmed.isEmpty || TmdbConfig.apiKey.isEmpty) return null;
+
+    final cacheKey = trimmed.toLowerCase();
+    if (_personSearchCache.containsKey(cacheKey)) {
+      return _personSearchCache[cacheKey];
+    }
+
+    try {
+      final response = await _dio.get<Map<String, dynamic>>(
+        '/search/person',
+        queryParameters: {
+          'api_key': TmdbConfig.apiKey,
+          'query': trimmed,
+        },
+      );
+      if (response.statusCode == 200 && response.data != null) {
+        final results = response.data!['results'];
+        if (results is List) {
+          for (final entry in results) {
+            if (entry is Map) {
+              final id = (entry['id'] as num?)?.toInt();
+              if (id != null && id > 0) {
+                _personSearchCache[cacheKey] = id;
+                return id;
+              }
+            }
+          }
+        }
+        _personSearchCache[cacheKey] = null;
+      }
+    } catch (e, st) {
+      talker.error('TmdbService.searchPersonId failed for "$trimmed"', e, st);
     }
     return null;
   }

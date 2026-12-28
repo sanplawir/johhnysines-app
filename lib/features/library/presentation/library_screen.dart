@@ -7,11 +7,12 @@ import '../../../core/utils/responsive_breakpoints.dart';
 import '../../../l10n/generated/app_localizations.dart';
 import 'widgets/bookmarks_tab.dart';
 import 'widgets/downloads_tab.dart';
+import 'widgets/playlists_tab.dart';
 import '../../../shared/focus/app_focus.dart';
 
 class LibraryScreen extends ConsumerStatefulWidget {
-  /// 0 = Downloads, 1 = Bookmarks. Settings opens the screen on a given tab
-  /// now that Library is no longer a navigation destination.
+  /// 0 = Downloads, 1 = Bookmarks, 2 = Playlists. Settings opens the screen on
+  /// a given tab now that Library is no longer a navigation destination.
   final int initialTab;
 
   const LibraryScreen({super.key, this.initialTab = 0});
@@ -28,9 +29,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
   @override
   void initState() {
     super.initState();
-    final initial = widget.initialTab.clamp(0, 1);
+    final initial = widget.initialTab.clamp(0, 2);
     _tabController = TabController(
-      length: 2,
+      length: 3,
       vsync: this,
       initialIndex: initial,
     );
@@ -96,9 +97,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
                   _tabController.animateTo(index);
                 },
                 physics: const BouncingScrollPhysics(),
-                itemCount: 2,
-                itemBuilder: (_, i) =>
-                    i == 0 ? const DownloadsTab() : const BookmarksTab(),
+                itemCount: 3,
+                itemBuilder: (_, i) => switch (i) {
+                  0 => const DownloadsTab(),
+                  1 => const BookmarksTab(),
+                  _ => const PlaylistsTab(),
+                },
               ),
             ),
           ],
@@ -121,6 +125,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               text: AppLocalizations.of(context)!.bookmarks,
               icon: const Icon(Icons.bookmark_rounded),
             ),
+            const Tab(
+              text: 'Playlists',
+              icon: Icon(Icons.playlist_play_rounded),
+            ),
           ],
         ),
       ),
@@ -130,7 +138,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
           _tabController.animateTo(index);
         },
         physics: const BouncingScrollPhysics(),
-        children: const [DownloadsTab(), BookmarksTab()],
+        children: const [DownloadsTab(), BookmarksTab(), PlaylistsTab()],
       ),
     );
   }
@@ -158,6 +166,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen>
               icon: Icons.bookmark_rounded,
               selected: _tabController.index == 1,
               onTap: () => _tabController.animateTo(1),
+              theme: theme,
+            ),
+            const SizedBox(width: 8),
+            _TabChip(
+              label: 'Playlists',
+              icon: Icons.playlist_play_rounded,
+              selected: _tabController.index == 2,
+              onTap: () => _tabController.animateTo(2),
               theme: theme,
             ),
           ],

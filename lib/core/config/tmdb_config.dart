@@ -16,6 +16,11 @@ class TmdbConfig {
   /// Only the fallback for when the user has not configured a key.
   static const String buildTimeApiKey = String.fromEnvironment('TMDB_API_KEY');
 
+  /// Built-in read-only fallback key so cast portraits, actor filmographies,
+  /// and rich TMDB metadata work out of the box when no user/build key is set.
+  static const String _builtInFallbackApiKey =
+      '1865f43a0549ca50d341dd9ab8b29f49';
+
   /// User-supplied key from Settings, mirrored here from storage at boot by [setUserApiKey].
   static String _userApiKey = '';
 
@@ -23,14 +28,16 @@ class TmdbConfig {
   static String _nuvioApiKey = '';
 
   /// The effective TMDB key: Settings first, then Nuvio plugins, then the
-  /// build-time developer key.
+  /// build-time developer key, then the built-in read-only fallback key.
   static String get apiKey {
     if (_userApiKey.isNotEmpty) {
       return _userApiKey;
     } else if (_nuvioApiKey.isNotEmpty) {
       return _nuvioApiKey;
-    } else {
+    } else if (buildTimeApiKey.isNotEmpty) {
       return buildTimeApiKey;
+    } else {
+      return _builtInFallbackApiKey;
     }
   }
 

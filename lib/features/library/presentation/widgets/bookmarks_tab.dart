@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../../l10n/generated/app_localizations.dart';
 import '../../../../core/domain/entity/multimedia_item.dart';
 import '../../../../core/providers/device_info_provider.dart';
-import '../../../../core/router/app_router.dart';
 import '../../../../core/utils/image_fallbacks.dart';
 import '../../../../core/utils/layout_constants.dart';
 import '../../../../core/utils/responsive_breakpoints.dart';
@@ -13,6 +12,7 @@ import '../library_provider.dart';
 
 import '../library_state.dart';
 import '../../../../shared/widgets/loading_indicator.dart';
+import 'save_to_playlist_sheet.dart';
 
 /// Hands the D-pad highlight back to the cell a viewer opened, when they come
 /// back to a lazily built collection — a grid, or a rail.
@@ -151,8 +151,7 @@ class _BookmarksTabState extends ConsumerState<BookmarksTab>
   /// The await is the mechanism: `push` completes when the details page is
   /// popped, which is the moment the viewer is looking at this grid again.
   Future<void> _openDetails(MultimediaItem item) async {
-    await DetailsRoute($extra: DetailsRouteExtra(item: item))
-        .push<void>(context);
+    await openSavedMultimediaItem(context, item);
     if (!mounted) return;
     if (!_restoresFocus) return;
     _focusReturn.restoreTo(item.url);

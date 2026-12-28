@@ -26,6 +26,10 @@ import '../../details/presentation/widgets/movie_cast_list.dart';
 import '../../details/presentation/widgets/movie_production_companies.dart';
 import '../../details/presentation/widgets/movie_trailers_carousel.dart';
 import '../../library/presentation/history_provider.dart';
+import '../../library/presentation/library_provider.dart';
+import '../../library/presentation/library_state.dart';
+import '../../library/presentation/playlist_provider.dart';
+import '../../library/presentation/widgets/save_to_playlist_sheet.dart';
 import 'addon_direct_play.dart';
 import 'addon_own_links.dart';
 import 'addon_providers.dart';
@@ -333,6 +337,7 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
             ),
           ),
         ),
+        actions: _buildLibraryAppBarActions(context, meta, iconColor: textColor),
       ),
       extendBodyBehindAppBar: true,
       body: Stack(
@@ -507,6 +512,8 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
                         const SizedBox(height: 24),
                         _buildPlayButton(context, meta, compact: true),
                         _buildSourcesCard(context, meta, compact: true),
+                        const SizedBox(height: 12),
+                        _buildLibraryActionsRow(context, meta),
                       ],
                     ),
                   ),
@@ -632,6 +639,11 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
             },
           ),
           centerTitle: false,
+          actions: _buildLibraryAppBarActions(
+            context,
+            meta,
+            iconColor: theme.colorScheme.onSurface,
+          ),
           flexibleSpace: FlexibleSpaceBar(
             background: ValueListenableBuilder<double>(
               valueListenable: _scrollOffset,
@@ -770,6 +782,8 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
               children: [
                 _buildPlayButton(context, meta),
                 _buildSourcesCard(context, meta),
+                const SizedBox(height: 12),
+                _buildLibraryActionsRow(context, meta),
                 const SizedBox(height: 16),
 
                 // Metadata Row: [ADD-ON] [MOVIE/SERIES] Year Rating Runtime Seasons
@@ -918,6 +932,116 @@ class _AddonDetailScreenState extends ConsumerState<AddonDetailScreen> {
         )?.manifestUrl ??
         widget.addonUrl,
   );
+
+  bool _isBookmarked(String url) {
+    final libraryState = ref.watch(libraryProvider);
+    final target = url.trim();
+    return switch (libraryState) {
+      LibrarySuccess(items: final items) =>
+        items.any((e) => e.url.trim() == target),
+      _ => false,
+    };
+  }
+
+  List<Widget> _buildLibraryAppBarActions(
+    BuildContext context,
+    AddonMeta meta, {
+    required Color iconColor,
+  }) {
+    final item = _itemOf(meta);
+    final isBookmarked = _isBookmarked(item.url);
+    final inPlaylist = ref
+        .watch(playlistsProvider)
+        .any((p) => p.containsUrl(item.url));
+    final theme = Theme.of(context);
+    final bgColor = iconColor.withValues(alpha: 0.14);
+
+    return [
+      CircleAvatar(
+        backgroundColor: bgColor,
+        radius: 18,
+        child: IconButton(
+          tooltip: isBookmarked ? 'Remove from Bookmarks' : 'Save to Bookmarks',
+          padding: EdgeInsets.zero,
+          icon: Icon(
+            isBookmarked
+                ? Icons.bookmark_rounded
+                : Icons.bookmark_border_rounded,
+            color: isBookmarked ? theme.colorScheme.primary : iconColor,
+            size: 20,
+          ),
+          onPressed: () {
+            final notifier = ref.read(libraryProvider.notifier);
+            if (isBookmarked) {
+              notifier.removeItem(item.url);
+            } else {
+              notifier.addItem(item);
+            }
+          },
+        ),
+      ),
+      const SizedBox(width: 8),
+      CircleAvatar(
+        backgroundColor: bgColor,
+        radius: 18,
+        child: IconButton(
+          tooltip: inPlaylist ? 'Manage Playlists' : 'Add to Playlist',
+          padding: EdgeInsets.zero,
+          icon: Icon(
+            inPlaylist
+                ? Icons.playlist_add_check_rounded
+                : Icons.playlist_add_rounded,
+            color: inPlaylist ? theme.colorScheme.primary : iconColor,
+            size: 20,
+          ),
+          onPressed: () => showSaveToPlaylistDialog(context, ref, item),
+        ),
+      ),
+      const SizedBox(width: 12),
+    ];
+  }
+
+  Widget _buildLibraryActionsRow(BuildContext context, AddonMeta meta) {
+    final item = _itemOf(meta);
+    final isBookmarked = _isBookmarked(item.url);
+    final inPlaylist = ref
+        .watch(playlistsProvider)
+        .any((p) => p.containsUrl(item.url));
+
+    return Wrap(
+      spacing: 10,
+      runSpacing: 8,
+      children: [
+        OutlinedButton.icon(
+          onPressed: () {
+            final notifier = ref.read(libraryProvider.notifier);
+            if (isBookmarked) {
+              notifier.removeItem(item.url);
+            } else {
+              notifier.addItem(item);
+            }
+          },
+          icon: Icon(
+            isBookmarked
+                ? Icons.bookmark_rounded
+                : Icons.bookmark_border_rounded,
+            size: 18,
+          ),
+          label: Text(isBookmarked ? 'Saved' : 'Save'),
+        ),
+        OutlinedButton.icon(
+          onPressed: () => showSaveToPlaylistDialog(context, ref, item),
+          icon: Icon(
+            inPlaylist
+                ? Icons.playlist_add_check_rounded
+                : Icons.playlist_add_rounded,
+            size: 18,
+          ),
+          label: Text(inPlaylist ? 'In Playlist' : 'Add to Playlist'),
+        ),
+      ],
+    );
+  }
 
   /// Play, when the add-on that described the title serves its links
   /// (Stremio direct play): [AddonPlayButton] stays out of sight until one
