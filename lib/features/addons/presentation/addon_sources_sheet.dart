@@ -88,6 +88,7 @@ class _AddonSourcesSheetState extends ConsumerState<AddonSourcesSheet> {
   bool _showDetails = false;
   bool _hdOnly = false;
   _KindFilter _kind = _KindFilter.all;
+  String? _selectedAddonName;
   String? _debridStatus;
 
   final TextEditingController _searchController = TextEditingController();
@@ -280,6 +281,11 @@ class _AddonSourcesSheetState extends ConsumerState<AddonSourcesSheet> {
       .where((s) {
         if (_hdOnly && s.qualityScore < 1080) return false;
         if (_downloadMode && (!s.isDirect || s.url == null)) {
+          return false;
+        }
+        if (_selectedAddonName != null &&
+            s.addonName.trim().toLowerCase() !=
+                _selectedAddonName!.trim().toLowerCase()) {
           return false;
         }
         if (!s.matchesQuery(_searchQuery)) return false;
@@ -749,6 +755,49 @@ class _AddonSourcesSheetState extends ConsumerState<AddonSourcesSheet> {
                     ],
                   ),
                 ),
+
+                // Installed Add-on Selector Rail (always visible when 2+ add-ons exist)
+                if (_streamAddons.length > 1)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: SizedBox(
+                      height: 34,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: kSourceSheetGutter,
+                        ),
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: SourceFilterChip(
+                              text: 'All Add-ons',
+                              selected: _selectedAddonName == null,
+                              outline: glass.tint(0.15),
+                              onSelected: (_) =>
+                                  setState(() => _selectedAddonName = null),
+                            ),
+                          ),
+                          for (final addon in _streamAddons)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: SourceFilterChip(
+                                text: addon.displayName,
+                                selected:
+                                    _selectedAddonName?.toLowerCase() ==
+                                    addon.displayName.toLowerCase(),
+                                outline: glass.tint(0.15),
+                                onSelected: (selected) => setState(
+                                  () => _selectedAddonName = selected
+                                      ? addon.displayName
+                                      : null,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
 
                 if (_searchOpen) ...[
                   Padding(

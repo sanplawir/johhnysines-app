@@ -124,6 +124,7 @@ Future<void> showPlayerPanel(
   bool isTv = false,
   bool focusOnOpen = false,
   ValueChanged<int>? onPickSource,
+  VoidCallback? onSwitchAddon,
   ValueChanged<int?>? onPickQuality,
   ValueChanged<Episode>? onPickEpisode,
   ValueChanged<TorrentFile>? onPickFile,
@@ -145,6 +146,7 @@ Future<void> showPlayerPanel(
           isTv: isTv,
           focusOnOpen: focusOnOpen,
           onPickSource: onPickSource,
+          onSwitchAddon: onSwitchAddon,
           onPickQuality: onPickQuality,
           onPickEpisode: onPickEpisode,
           onPickFile: onPickFile,
@@ -257,6 +259,7 @@ class PlayerPanel extends StatefulWidget {
     this.isTv = false,
     this.focusOnOpen = false,
     this.onPickSource,
+    this.onSwitchAddon,
     this.onPickQuality,
     this.onPickEpisode,
     this.onPickFile,
@@ -282,6 +285,7 @@ class PlayerPanel extends StatefulWidget {
   final bool focusOnOpen;
 
   final ValueChanged<int>? onPickSource;
+  final VoidCallback? onSwitchAddon;
 
   /// The quality picked in the Quality tab: a height, or null for Auto.
   final ValueChanged<int?>? onPickQuality;
@@ -1055,6 +1059,12 @@ class _PlayerPanelState extends State<PlayerPanel> {
           played: data.playedSources,
           qualityFilteredFallback: data.qualityFilteredFallback,
           autofocus: autofocus,
+          onSwitchAddon: widget.onSwitchAddon == null
+              ? null
+              : () {
+                  widget.onClose();
+                  widget.onSwitchAddon!.call();
+                },
           // Close first, then pick: on a television the panel covers the
           // video, and the viewer wants to see whether the new source plays.
           onPick: (index) {

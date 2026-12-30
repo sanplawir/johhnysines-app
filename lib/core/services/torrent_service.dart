@@ -4,6 +4,7 @@ import 'package:clock/clock.dart';
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
 import 'package:flutter_torrent_server/flutter_torrent_server.dart';
+import '../addons/models/addon_stream_source.dart' show AddonStreamSource;
 import '../utils/torrent_file_parser.dart';
 import '../utils/app_utils.dart';
 import '../models/torrent_status.dart';
@@ -399,10 +400,19 @@ class TorrentService {
         !link.startsWith("http") &&
         (AppUtils.isLocalFile(link) || link.contains(RegExp(r'\.torrent$')))) {
       try {
-        return await TorrentFileParser.getMagnetLink(link);
+        link = await TorrentFileParser.getMagnetLink(link);
       } catch (e) {
         throw Exception("Failed to parse torrent file: $e");
       }
+    }
+    // Append fast public trackers when a magnet link has none (common with
+    // Torrentio), avoiding slow DHT-only stalls when connecting to peers.
+    if (link.startsWith("magnet:") && !link.contains("&tr=")) {
+      final buffer = StringBuffer(link);
+      for (final tracker in AddonStreamSource.fallbackTrackers) {
+        buffer.write('&tr=${Uri.encodeComponent(tracker)}');
+      }
+      return buffer.toString();
     }
     return link;
   }
@@ -428,22 +438,62 @@ class TorrentService {
     return null;
   }
 
+  static const List<String> _nonVideoExtensions = <String>[
+    '.txt',
+    '.nfo',
+    '.srt',
+    '.sub',
+    '.ass',
+    '.ssa',
+    '.vtt',
+    '.idx',
+    '.jpg',
+    '.jpeg',
+    '.png',
+    '.gif',
+    '.webp',
+    '.bmp',
+    '.url',
+    '.exe',
+    '.html',
+    '.htm',
+    '.pdf',
+    '.sfv',
+    '.md5',
+  ];
+
+  static bool _isNonVideoPath(String path) {
+    final lower = path.toLowerCase();
+    return _nonVideoExtensions.any(lower.endsWith);
+  }
+
   Map<String, dynamic> _findSequentialVideoFile(
     List<dynamic> fileStats, {
     int? selected,
   }) {
-    // The file the link selected, when the torrent has it. TorrServer's ids
-    // are 0-based and omitempty: file 0 comes without one.
+    // The file the link selected, when the torrent has it and it is not a
+    // non-video sidecar (poster/nfo/subtitle). TorrServer's ids are 0-based
+    // and omitempty: file 0 comes without one.
     if (selected != null) {
       for (final f in fileStats) {
-        if (f is Map &&
-            ((f['id'] as num?)?.toInt() ?? 0) == selected &&
-            (f['path']?.toString() ?? '').isNotEmpty) {
-          return {'index': selected, 'path': f['path']};
+        if (f is Map && ((f['id'] as num?)?.toInt() ?? 0) == selected) {
+          final path = f['path']?.toString() ?? '';
+          if (path.isNotEmpty && !_isNonVideoPath(path)) {
+            return {'index': selected, 'path': path};
+          }
         }
       }
     }
-    final videoExtensions = ['.mp4', '.mkv', '.avi', '.mov', '.webm'];
+    final videoExtensions = [
+      '.mp4',
+      '.mkv',
+      '.avi',
+      '.mov',
+      '.webm',
+      '.m4v',
+      '.ts',
+      '.m2ts',
+    ];
     final videoFiles = <Map<dynamic, dynamic>>[];
 
     for (final f in fileStats) {

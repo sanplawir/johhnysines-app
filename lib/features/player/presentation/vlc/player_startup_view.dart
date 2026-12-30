@@ -301,12 +301,11 @@ class _PlayerStartupViewState extends State<PlayerStartupView> {
         widget.loadingStageLabel ??
         (status != null && status.isNotEmpty ? status : l10n.loading);
     final showChooseSourceButton =
-        widget.failed &&
-        widget.cleanMode &&
-        widget.rows.isNotEmpty &&
-        widget.onToggleSourceList != null;
+        widget.failed && widget.onToggleSourceList != null;
     final showSourceList =
-        widget.rows.isNotEmpty && !hideDetails && !showChooseSourceButton;
+        widget.rows.isNotEmpty &&
+        !hideDetails &&
+        !(showChooseSourceButton && widget.cleanMode);
 
     return Column(
       mainAxisSize: MainAxisSize.min,

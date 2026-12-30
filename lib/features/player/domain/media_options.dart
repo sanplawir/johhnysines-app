@@ -69,7 +69,16 @@ List<String> playerInstanceOptions(TargetPlatform platform) =>
 ///   created with;
 /// - [qualityPicked]: a Quality pick plays its height exactly, so libVLC's
 ///   `highest` replaces the player's `predictive` for this media;
-/// - [softwareDecode]: see [softwareDecodeFor];
+/// - [softwareDecode]: see [softwareDecodeFor]; forces full software decoding
+///   and disables Android MediaCodec direct rendering so unsupported profiles
+///   (Dolby Vision, 10-bit HEVC, 8K) render visible frames instead of a black
+///   surface;
+/// - [preventLateFrameDrop]: disables libVLC's late-frame dropper and relaxes
+///   in-loop deblocking for heavy software-decoded streams (such as Torrentio
+///   HEVC/4K MKVs on Windows/Linux `vmem`) so frames still reach the display
+///   instead of being discarded to a black screen;
+/// - [compatDecode]: escalated compatibility fallback when a stream advances
+///   audio with zero displayed video frames;
 /// - [languageOption]: the audio language setting, when it speaks for this
 ///   media.
 List<String> playbackMediaOptions({
@@ -78,6 +87,8 @@ List<String> playbackMediaOptions({
   int? renditionCap,
   bool qualityPicked = false,
   bool softwareDecode = false,
+  bool preventLateFrameDrop = false,
+  bool compatDecode = false,
   String? languageOption,
   int liveDelayMs = kLiveDelayMs,
 }) => <String>[
@@ -88,6 +99,20 @@ List<String> playbackMediaOptions({
     ':adaptive-maxbuffer=${seconds * 1000}',
   if (renditionCap != null) ':adaptive-maxheight=$renditionCap',
   if (qualityPicked) ':adaptive-logic=highest',
-  if (softwareDecode) ':codec=all',
+  if (softwareDecode) ...const <String>[
+    ':avcodec-hw=none',
+    ':no-mediacodec-dr',
+    ':no-omxil-dr',
+    ':codec=all',
+  ],
+  if (compatDecode) ...const <String>[
+    ':no-drop-late-frames',
+    ':no-skip-frames',
+    ':avcodec-skiploopfilter=2',
+    ':avcodec-fast',
+  ] else if (preventLateFrameDrop) ...const <String>[
+    ':no-drop-late-frames',
+    ':avcodec-skiploopfilter=1',
+  ],
   ?languageOption,
 ];

@@ -79,6 +79,7 @@ import '../widgets/hotstar_player_style.dart';
 import 'chrome_visibility_controller.dart';
 import 'ended_card.dart';
 import 'next_episode_countdown.dart';
+import 'player_source_chooser_sheet.dart';
 import 'player_startup_view.dart';
 import 'panel/player_panel.dart';
 import 'panel/player_panel_labels.dart' show sourceFactsOf;
@@ -401,6 +402,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
   double _loadProgress = 0.08;
   String _loadStageLabel = 'Connecting to stream…';
   bool _manualSourceListVisible = false;
+  bool? _builtInDirectOverride;
   Timer? _smoothProgressTimer;
 
   /// Guard keys for background resolution enrichment and duration-matched
@@ -411,9 +413,11 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
   double? _lastPublishedVideoHeight;
 
   bool get _isBuiltInDirect =>
-      widget.item.source == kAddonItemSource &&
-      widget.item.streamAddonUrl == null &&
-      (widget.preloadedStreams == null || widget.preloadedStreams!.isEmpty);
+      _builtInDirectOverride ??
+      (widget.item.source == kAddonItemSource &&
+          widget.item.streamAddonUrl == null &&
+          (widget.preloadedStreams == null ||
+              widget.preloadedStreams!.isEmpty));
 
   /// The episode currently playing. Mutable because advancing swaps media on
   /// this same State rather than pushing a new route.
@@ -584,6 +588,16 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
   /// Whether this screen decodes in software since MediaCodec stopped
   /// producing pictures ([_retryInSoftware]). For the screen's life.
   bool _softwareRetry = false;
+
+  /// Whether the current source was reopened once with relaxed frame-drop
+  /// options (`:no-drop-late-frames`, `:avcodec-skiploopfilter=2`,
+  /// `:avcodec-fast`) after advancing audio with zero displayed video frames.
+  bool _compatDecodeRetry = false;
+
+  /// True once libVLC media stats confirm at least one rendered video frame
+  /// (`displayedPictures > 0`) for the current attempt. Used to avoid falsely
+  /// retrying the same unplayable black-screen torrent four times.
+  bool _confirmedVideoFrames = false;
 
   /// The cap the media now playing was opened with - see [renditionCapFor]:
   /// the smaller of [_adaptiveMaxHeight] and the quality preference. What a
@@ -1535,6 +1549,10 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     final generation = ++_generation;
     _sawError = false;
     _sawEnded = false;
+    _confirmedVideoFrames = false;
+    if (reason != 'compat') {
+      _compatDecodeRetry = false;
+    }
     // Armed per attempt, because an attempt is what "a video" means to libVLC:
     // an episode advance, a failover, a recovery, a rendition step-down and a
     // live reconnect all hand it media that will select a subtitle for itself,
@@ -1742,7 +1760,16 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         metered: metered,
       );
       if (_disposed || generation != _generation) return;
-      final cacheMb = plan.torrentCacheMb!;
+      final settingsForCache =
+          _read(playerSettingsProvider).asData?.value ?? const PlayerSettings();
+      final rawCacheMb = plan.torrentCacheMb!;
+      // TorrServer defaults PreloadCache to 50% of CacheSize; capping the
+      // automatic cache prevents multi-hundred-MB preload stalls before the
+      // first video frame arrives on Torrentio / magnet streams.
+      final maxSafeCacheMb = settingsForCache.bufferOverrideMb != null
+          ? rawCacheMb
+          : (defaultTargetPlatform == TargetPlatform.android ? 64 : 128);
+      final cacheMb = rawCacheMb > maxSafeCacheMb ? maxSafeCacheMb : rawCacheMb;
       _read(torrentServiceProvider).bufferForNextStart(
         cacheMb: cacheMb,
         readAheadPercent: torrentReadAheadPercent(cacheMb),
@@ -1842,6 +1869,11 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
                             const PlayerSettings())
                         .hardwareDecoding,
               ),
+          preventLateFrameDrop:
+              (defaultTargetPlatform == TargetPlatform.windows ||
+                  defaultTargetPlatform == TargetPlatform.linux) &&
+              (_attemptIsTorrent || _looksHeavyVideo(stream)),
+          compatDecode: _compatDecodeRetry || _softwareRetry,
           languageOption: languageOption,
           liveDelayMs: liveDelayMs,
         ),
@@ -3285,12 +3317,17 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
 
     _reportSmoothness(stats, baseline);
 
+    if (stats.isAvailable && stats.displayedPictures > 0) {
+      _confirmedVideoFrames = true;
+    }
+
     final lost = stats.lostPictures - baseline.lost;
     final displayedDelta = stats.displayedPictures - baseline.displayed;
     final audioOrVideoActivity =
         _controller.value.videoSize != null ||
         stats.decodedAudio > 0 ||
-        stats.decodedVideo > 0;
+        stats.decodedVideo > 0 ||
+        _controller.value.position > Duration.zero;
     if (shouldRecoverBlackScreen(
       statsAvailable: stats.isAvailable,
       hasAudioOrVideoActivity: audioOrVideoActivity,
@@ -3306,7 +3343,10 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
                     const PlayerSettings())
                 .hardwareDecoding,
         alreadySoftware: _softwareRetry,
-        lostInWindow: lost,
+        // Even if MediaCodec reported dropped frames while displaying zero
+        // pictures (common on Dolby Vision / 10-bit HEVC), try full software
+        // decode once before giving up.
+        lostInWindow: 0,
       )) {
         _retryInSoftware(keepPicture: false);
         return;
@@ -3329,8 +3369,13 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         );
         return;
       }
+      if (defaultTargetPlatform != TargetPlatform.android &&
+          !_compatDecodeRetry) {
+        _retryInCompatDecode();
+        return;
+      }
       _onFailure(
-        FailureSign.noPicture,
+        _confirmedVideoFrames ? FailureSign.noPicture : FailureSign.unplayable,
         _l10n?.playerReasonSourceNeverStarted ??
             'No video picture — trying next source',
       );
@@ -3451,6 +3496,31 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
         keepPicture: keepPicture,
       ),
     );
+  }
+
+  /// Reopens the current source once on desktop/non-Android with relaxed
+  /// frame-drop and fast-decode libVLC options when audio advances with zero
+  /// displayed video frames (e.g. heavy 4K/HEVC Torrentio MKVs in `vmem`).
+  void _retryInCompatDecode() {
+    _compatDecodeRetry = true;
+    _setKeptPicture(false);
+    _setSawFrames(false);
+    _setStatus('Retrying with compatible video decoder…');
+    unawaited(
+      _openAttempt(
+        _attemptIndex,
+        startAt: _reopenTarget(),
+        reason: 'compat',
+        keepPicture: false,
+      ),
+    );
+  }
+
+  static bool _looksHeavyVideo(StreamResult stream) {
+    final text = '${stream.source} ${stream.url}'.toLowerCase();
+    return RegExp(
+      r'(2160|4k|uhd|4320|8k|hevc|x265|h\.?265|10bit|hdr|dolby|dovi|\bdv\b|remux|\.mkv)',
+    ).hasMatch(text);
   }
 
   /// Re-issues the current position and resumes.
@@ -3794,6 +3864,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       // the place it changes - see [_publishPanelData].
       data: _panelData,
       onPickSource: (index) => _pickSource(index, onTrial: onTrial),
+      onSwitchAddon: () => unawaited(_openSourceChooser()),
       onPickQuality: _pickQuality,
       onPickEpisode: (episode) => unawaited(_pickEpisode(episode)),
       // The panel has no ProviderScope of its own, so the one question its
@@ -4271,6 +4342,9 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     _sideCars.clear();
     _preloaded = null; // route sources belong to the first episode only
     _preloadedFromCache = false;
+    _builtInDirectOverride = null;
+    _compatDecodeRetry = false;
+    _confirmedVideoFrames = false;
     _skipSegments = const <SkipSegment>[]; // previous episode's intro/outro
     // Both offers belong to the episode that just ended. The refusal
     // especially: "not this time" must not silence the next episode's card.
@@ -6297,6 +6371,82 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
     );
   }
 
+  /// Opens the unified multi-addon "Choose Source" modal so the viewer can
+  /// pick Built-in Direct or any installed add-on (Torrentio, CineStream, etc.)
+  /// without leaving the player.
+  Future<void> _openSourceChooser() async {
+    if (_disposed || !mounted) return;
+    final directStreams = _isBuiltInDirect
+        ? (_resolved?.streams ?? _candidates)
+        : const <StreamResult>[];
+    final choice = await PlayerSourceChooserSheet.open(
+      context,
+      item: widget.item,
+      videoUrl: _videoUrl,
+      episode: _currentEpisode,
+      directStreams: directStreams,
+      preferAddonsFirst: _isBuiltInDirect,
+    );
+    if (_disposed || !mounted || choice == null || choice.streams.isEmpty) {
+      return;
+    }
+
+    _abandonPendingResolve();
+    _pick = null;
+    _awaitingFirstOpen = false;
+    _pickedBeforeOpen = null;
+    _builtInDirectOverride = choice.isBuiltInDirect;
+    _manualSourceListVisible = !choice.isBuiltInDirect;
+    _compatDecodeRetry = false;
+    _confirmedVideoFrames = false;
+    _qualityPick = null;
+    _qualityLadder = const <int>[];
+    _qualityLadderOf = null;
+    _probes.clear();
+    _failedRows.clear();
+    _playedRows.clear();
+
+    final selectedIndex = choice.selectedIndex.clamp(
+      0,
+      choice.streams.length - 1,
+    );
+    _candidates = choice.streams;
+    _resolved = ResolvedPlayback(
+      streams: choice.streams,
+      index: selectedIndex,
+      qualityFilteredFallback: false,
+    );
+    _checkGeneration += 1;
+    _policy
+      ..candidatesChanged([
+        for (final stream in choice.streams)
+          RecoveryCandidate(
+            authority: Uri.tryParse(stream.url)?.authority ?? '',
+            checkable: !isUncheckableSource(stream),
+          ),
+      ])
+      ..reset();
+
+    unawaited(WakelockPlus.enable());
+    setState(() {
+      _stage = _Stage.resolving;
+      _error = '';
+      _status = '';
+      _failReason = null;
+      _loadProgress = 0.35;
+      _loadStageLabel = choice.sourceName != null
+          ? 'Opening ${choice.sourceName}…'
+          : 'Opening selected source…';
+    });
+    _startSmoothProgressTimer();
+    _publishPanelData();
+    await _openAttempt(
+      selectedIndex,
+      startAt: _reopenTarget(),
+      reason: 'pick',
+    );
+  }
+
   /// Starts the whole resolve-and-open chain again from the failed stage.
   ///
   /// Deliberately from [_start] rather than from the last candidate: the
@@ -6313,6 +6463,9 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       _preloaded = null;
       _preloadedFromCache = false;
     }
+    _builtInDirectOverride = null;
+    _compatDecodeRetry = false;
+    _confirmedVideoFrames = false;
     _episodeStreamCache.remove(_videoUrl);
     setState(() {
       _stage = _Stage.resolving;
@@ -6386,7 +6539,7 @@ class _VlcPlayerScreenState extends ConsumerState<VlcPlayerScreen>
       cleanMode: !_manualSourceListVisible && _isBuiltInDirect,
       loadingProgress: _loadProgress,
       loadingStageLabel: _loadStageLabel,
-      onToggleSourceList: () => setState(() => _manualSourceListVisible = true),
+      onToggleSourceList: () => unawaited(_openSourceChooser()),
       onPick: _pickFromStartup,
       onBack: _handleBack,
       onRetry: _retry,

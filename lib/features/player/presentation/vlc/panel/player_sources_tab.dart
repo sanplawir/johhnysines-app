@@ -59,6 +59,7 @@ class PlayerSourcesTab extends StatefulWidget {
     required this.sources,
     required this.currentIndex,
     required this.onPick,
+    this.onSwitchAddon,
     this.probes = const <int, ProbeOutcome>{},
     this.failed = const <int>{},
     this.played = const <int>{},
@@ -69,6 +70,7 @@ class PlayerSourcesTab extends StatefulWidget {
   });
 
   final List<StreamResult> sources;
+  final VoidCallback? onSwitchAddon;
 
   /// Index into [sources] of the stream the engine is playing. Drives the tick
   /// and the `Now playing` badge, and follows live data.
@@ -192,7 +194,8 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
 
     final tiers = _tiers;
     final hasExtraMirrors = widget.sources.length > _deduplicated.length;
-    final showStrip = tiers.length > 1 || hasExtraMirrors;
+    final showStrip =
+        tiers.length > 1 || hasExtraMirrors || widget.onSwitchAddon != null;
     final filter = _activeFilter;
 
     return Column(
@@ -208,6 +211,7 @@ class _PlayerSourcesTabState extends State<PlayerSourcesTab> {
             allSelected: _showAllSources && filter == null,
             totalCount: widget.sources.length,
             onToggleAll: _toggleAll,
+            onSwitchAddon: widget.onSwitchAddon,
           ),
         Expanded(
           // A new filter is a new list: [PanelAnchoredList] decides its anchor
@@ -342,6 +346,7 @@ class _QualityStrip extends StatelessWidget {
     this.allSelected = false,
     this.totalCount = 0,
     this.onToggleAll,
+    this.onSwitchAddon,
   });
 
   final List<String> tiers;
@@ -354,6 +359,7 @@ class _QualityStrip extends StatelessWidget {
   final bool allSelected;
   final int totalCount;
   final VoidCallback? onToggleAll;
+  final VoidCallback? onSwitchAddon;
 
   @override
   Widget build(BuildContext context) {
@@ -375,6 +381,12 @@ class _QualityStrip extends StatelessWidget {
               label: totalCount > 0 ? 'All ($totalCount)' : 'All',
               selected: allSelected,
               onTap: onToggleAll!,
+            ),
+          if (onSwitchAddon != null)
+            _QualityChip(
+              label: 'Switch Add-on',
+              selected: false,
+              onTap: onSwitchAddon!,
             ),
         ],
       ),

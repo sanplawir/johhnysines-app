@@ -250,6 +250,15 @@ class AddonStreamSource {
     r'\b(hdr10\+?|hdr|dolby\s*vision|dovi|dv)\b',
     caseSensitive: false,
   );
+  static final RegExp _dolbyVision = RegExp(
+    r'\b(dolby\s*vision|dovi|dv)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _eightK = RegExp(
+    r'\b(8k|4320p?)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _remux = RegExp(r'\bremux\b', caseSensitive: false);
   static final RegExp _cam = RegExp(
     r'\b(cam|camrip|hdcam|telesync|hdts|\bts\b|screener|scr)\b',
     caseSensitive: false,
@@ -285,6 +294,7 @@ class AddonStreamSource {
   }
 
   String get qualityLabel {
+    if (isEightK) return '8K';
     final score = qualityScore;
     if (score >= 2160) return '4K';
     if (score >= 1440) return '2K';
@@ -342,6 +352,9 @@ class AddonStreamSource {
   }
 
   bool get isHdr => _hdr.hasMatch(_text);
+  bool get isDolbyVision => _dolbyVision.hasMatch(_text);
+  bool get isEightK => _eightK.hasMatch(_text) || qualityScore >= 4000;
+  bool get isRemux => _remux.hasMatch(_text);
   bool get isCam => _cam.hasMatch(_text);
   bool get isCachedDebrid => RegExp(
     r'\[(rd|pm|ad|dl|oc|tb|ed)\+\]',
@@ -375,6 +388,19 @@ class AddonStreamSource {
       if (source.startsWith('tracker:')) source.substring('tracker:'.length),
   ];
 
+  /// Fast public BitTorrent trackers used when an add-on (such as Torrentio)
+  /// omits tracker URLs, preventing slow DHT-only bootstrap stalls.
+  static const List<String> fallbackTrackers = <String>[
+    'udp://tracker.opentrackr.org:1337/announce',
+    'udp://open.stealth.si:80/announce',
+    'udp://tracker.torrent.eu.org:451/announce',
+    'udp://tracker.bittor.pw:1337/announce',
+    'udp://public.popcorn-tracker.org:6969/announce',
+    'udp://tracker.dler.org:6969/announce',
+    'udp://exodus.desync.com:6969/announce',
+    'http://tracker.opentrackr.org:1337/announce',
+  ];
+
   String? get magnetUri {
     final hash = infoHash;
     if (hash == null || hash.isEmpty) return null;
@@ -383,7 +409,10 @@ class AddonStreamSource {
     if (display != null && display.trim().isNotEmpty) {
       buffer.write('&dn=${Uri.encodeComponent(display.trim())}');
     }
-    for (final tracker in trackers) {
+    final effectiveTrackers = trackers.isNotEmpty
+        ? trackers
+        : fallbackTrackers;
+    for (final tracker in effectiveTrackers) {
       buffer.write('&tr=${Uri.encodeComponent(tracker)}');
     }
     // BEP 53's select-only: the file a season pack's row is for, which the
@@ -485,12 +514,22 @@ class AddonStreamSource {
 
     // No boost for HDR: every SkyStream path shows it washed out (P1 spec 6).
     if (isCam) value -= 150;
+    // Penalize formats that reliably drop frames to a black screen in libVLC
+    // vmem (desktop) or Android TV MediaCodec (8K AI upscales, Dolby Vision
+    // profiles, and massive 4K REMUX / 18+ GB HDR rips) while leaving regular
+    // 4K SDR / 1080p streams unaffected.
+    if (isEightK) value -= 260;
+    if (isDolbyVision) value -= 180;
+    if (quality >= 2160 && isRemux) value -= 120;
 
     final seeds = seeders;
     if (seeds != null) value += (seeds.clamp(0, 60) / 2).round();
 
     final bytes = sizeBytes;
     if (bytes != null) {
+      if (quality >= 2160 && isHdr && bytes >= 18 * 1024 * 1024 * 1024) {
+        value -= 90;
+      }
       value += (bytes / (1024 * 1024 * 1024)).clamp(0, 20).round();
     }
     return value;
