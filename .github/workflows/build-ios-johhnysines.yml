@@ -100,7 +100,7 @@ jobs:
             python3 -c "import os, plistlib; tag = os.environ.get('INPUT_RELEASE_TAG') or ('v' + os.environ['APP_VERSION']); ver = os.environ['APP_VERSION']; ipa = f'JohhnySines-iOS-v{ver}.ipa'; plistlib.dump({'items': [{'assets': [{'kind': 'software-package', 'url': f'https://github.com/sanplawir/johhnysines/releases/download/{tag}/{ipa}'}, {'kind': 'display-image', 'url': 'https://sanplawir.github.io/johhnysines/ios-icon-57.png'}, {'kind': 'full-size-image', 'url': 'https://sanplawir.github.io/johhnysines/ios-icon-512.png'}], 'metadata': {'bundle-identifier': 'app.johhnysines.player', 'bundle-version': ver, 'kind': 'software', 'title': 'JohhnySines'}}]}, open('manifest.plist', 'wb'))"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: JohhnySines-iOS-package
           path: packages-out/*
